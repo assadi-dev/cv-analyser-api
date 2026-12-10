@@ -9,7 +9,8 @@ import anyio
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.agent_chat import AgentChatState, agent_chat_graph
+from app.agents.agent_chat import AgentChatState, agent_chat_graph, build_system_prompt
+from app.core.config import settings
 from app.core.database import AsyncSessionFactory
 from app.core.exceptions import NotFoundError
 from app.core.logging import get_logger
@@ -19,15 +20,28 @@ from app.repositories.analyse_repo import AnalyseRepository
 from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.repositories.preference_repo import PreferenceRepository
 from app.schemas.chat import ChatStreamRequest
+from app.services.chat_compaction_service import (
+    ChatCompactionService,
+    LLMTarget,
+    estimate_tokens,
+    fit_history,
+    render_summary,
+    run_in_background,
+)
 from app.services.provider_service import ProviderService
 from app.services.reasoning_service import ReasoningService, reasoning_text
 from app.services.token_usage_service import TokenUsageTracker
 
 logger = get_logger(__name__)
 
-# _format_history injects the whole transcript into the system prompt, next to
-# the full CV and job description. Without a cap, both the cost and the context
+# _format_history injects the transcript into the system prompt, next to the
+# full CV and job description. Without a cap, both the cost and the context
 # window grow without bound as a thread gets longer.
+#
+# This is the last line of defence, not the strategy: past the compaction
+# cursor, messages are cut by token budget first (fit_history), and older ones
+# are replaced by a summary (chat_compaction_service). This count only matters
+# when both are off, or when compaction has fallen behind.
 HISTORY_WINDOW = 20
 
 _ROLE_TO_MESSAGE = {"user": HumanMessage, "assistant": AIMessage}
@@ -143,6 +157,7 @@ class ChatAgentService:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.logger = get_logger(__name__)
+        self.compaction = ChatCompactionService()
 
     # -------------------------------------------------------------------------
     # Phase 1 — resolve the conversation (runs before the response starts)
@@ -311,9 +326,13 @@ class ChatAgentService:
 
         # before_seq excludes the turn being answered: the graph adds it itself
         # via user_message, and including it would repeat the question twice in
-        # the prompt.
+        # the prompt. after_seq excludes what the conversation summary already
+        # covers: those messages reach the model through the recap, not twice.
         history = await repo.recent_messages(
-            conversation.id, limit=HISTORY_WINDOW, before_seq=user_seq
+            conversation.id,
+            limit=HISTORY_WINDOW,
+            before_seq=user_seq,
+            after_seq=conversation.summarized_up_to_seq,
         )
 
         context = await self._resolve_context(conversation)
@@ -338,9 +357,24 @@ class ChatAgentService:
             else "non calculé",
             job_description=context["job_description"] or "",
             cv=context["cv_text"] or "",
-            messages=_to_lc_messages(history),
+            messages=[],
             user_message=question,
+            summary=render_summary(conversation.summary),
         )
+
+        # Hard ceiling on the prompt, whatever compaction has or has not done:
+        # what is left of the budget once everything fixed is counted goes to
+        # the most recent messages, oldest dropped first.
+        fixed_tokens = estimate_tokens(build_system_prompt(initial_state)) + estimate_tokens(
+            question
+        )
+        history = fit_history(
+            history,
+            settings.chat_context_budget_tokens
+            - settings.chat_reply_reserve_tokens
+            - fixed_tokens,
+        )
+        initial_state["messages"] = _to_lc_messages(history)
 
         # Ne jamais logger initial_state tel quel : il contient la clé API en clair.
         self.logger.info(
@@ -351,6 +385,8 @@ class ChatAgentService:
                 "provider": conversation.ai_provider,
                 "model": conversation.ai_model,
                 "history_messages": len(history),
+                "summarized_up_to_seq": conversation.summarized_up_to_seq,
+                "has_summary": bool(initial_state["summary"]),
                 "context_source": context["source"],
                 "reasoning": reasoning,
             },
@@ -466,6 +502,25 @@ class ChatAgentService:
             conversation_id=str(conversation.id),
         )
 
+        self._schedule_compaction(
+            conversation,
+            LLMTarget(
+                provider=conversation.ai_provider,
+                model=conversation.ai_model,
+                api_key=api_key,
+                base_url=base_url,
+            ),
+            # What the model actually read, when it says so; else our estimate
+            # of the prompt we built. Plus the answer, which the next turn's
+            # prompt will carry.
+            prompt_tokens=(
+                usage.input_tokens
+                if usage.reported
+                else estimate_tokens(build_system_prompt(initial_state) + question)
+            ),
+            reply=accumulated,
+        )
+
         yield _chat_event(
             "complete",
             conversation_id=conversation.id,
@@ -475,6 +530,31 @@ class ChatAgentService:
             message=accumulated,
             reasoning=thought,
         )
+
+    # -------------------------------------------------------------------------
+    # Compaction
+    # -------------------------------------------------------------------------
+    def _schedule_compaction(
+        self,
+        conversation: ChatConversation,
+        target: LLMTarget,
+        *,
+        prompt_tokens: int,
+        reply: str,
+    ) -> None:
+        """
+        Starts compacting the thread in the background when its next prompt is
+        expected to get close to the budget.
+
+        After the answer, never before: the user is not made to wait for a
+        summary. Detached from the request (its own sessions, its own task) so
+        that closing the stream does not cancel it half-way. If it has not
+        finished by the next turn, that turn simply runs on the window.
+        """
+        if not self.compaction.should_compact(prompt_tokens + estimate_tokens(reply)):
+            return
+
+        run_in_background(self.compaction.compact(conversation.id, target))
 
     # -------------------------------------------------------------------------
     # Persistence helper
