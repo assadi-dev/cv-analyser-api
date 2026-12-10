@@ -35,7 +35,9 @@ router = APIRouter(prefix="/chat", tags=["Chat"])
     summary="Send a message to the AI assistant and stream the answer (SSE)",
     description=(
         "Runs the chat agent and streams the answer token by token using "
-        "Server-Sent Events (SSE). Events: start → token* → complete (or error). "
+        "Server-Sent Events (SSE). Events: start → reasoning* → token* → complete (or error). "
+        "`reasoning` frames only come from a model that thinks; they carry a fragment of "
+        "its thinking in `data.chunk` and the thinking so far in `data.reasoning`. "
         "Every event carries the conversation_id; pass it back to resume the thread."
     ),
 )

@@ -25,6 +25,8 @@ class AgentChatState(TypedDict):
     provider:str
     model:str
     api_key:str
+    base_url:str
+    reasoning:bool
     recommendations:str
     score:str
     job_description:str
@@ -88,17 +90,51 @@ Scores range from 0 to 100 — 0 = no match, 50 = partial match,
 """
 
 
+async def _stream_reply(state: AgentChatState, messages: list):
+  """
+  Streams the model's answer and returns it as one accumulated message.
+
+  When reasoning is on and the provider refuses the request itself — a model
+  name that looked able to think but is not, or a parameter this model does not
+  take — the answer is asked again without it, so reasoning can only ever add
+  something. That is only safe while nothing has been streamed yet: after the
+  first chunk the failure is real and is raised as is.
+  """
+  attempts = [True, False] if state["reasoning"] else [False]
+
+  for with_reasoning in attempts:
+    llm = ProviderService.get_llm(
+              provider=state["provider"],
+              model=state["model"],
+              api_key=state["api_key"],
+              base_url=state["base_url"],
+              reasoning=with_reasoning,
+          )
+
+    response = None
+    try:
+      # astream (et non ainvoke) : c'est ce qui permet à LangGraph d'émettre les
+      # tokens un par un via stream_mode="messages". Les chunks sont accumulés ici
+      # pour ne stocker qu'un seul message complet dans le state.
+      async for chunk in llm.astream(messages):
+        response = chunk if response is None else response + chunk
+    except Exception as exc:
+      if with_reasoning and response is None:
+        logger.warning(
+          "Reasoning refused by the provider, answering without it",
+          extra={"provider": state["provider"], "model": state["model"], "error": str(exc)},
+        )
+        continue
+      raise
+
+    return response
+
+
 async def resume_recommendation_node(state: AgentChatState) -> dict:
   """
   Répond à la question de l'utilisateur en se basant sur le CV, l'offre,
   le score et les recommandations déjà calculés.
   """
-  llm = ProviderService.get_llm(
-            provider=state["provider"],
-            model=state["model"],
-            api_key=state["api_key"],
-        )
-
   user_message = HumanMessage(content=state["user_message"])
 
   messages = [
@@ -106,12 +142,7 @@ async def resume_recommendation_node(state: AgentChatState) -> dict:
       user_message,
   ]
 
-  # astream (et non ainvoke) : c'est ce qui permet à LangGraph d'émettre les
-  # tokens un par un via stream_mode="messages". Les chunks sont accumulés ici
-  # pour ne stocker qu'un seul message complet dans le state.
-  response = None
-  async for chunk in llm.astream(messages):
-      response = chunk if response is None else response + chunk
+  response = await _stream_reply(state, messages)
 
   # add_messages fusionne ces messages avec l'historique existant
   return {"messages": [user_message, response] if response else [user_message]}

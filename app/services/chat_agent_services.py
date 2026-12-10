@@ -20,6 +20,7 @@ from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.repositories.preference_repo import PreferenceRepository
 from app.schemas.chat import ChatStreamRequest
 from app.services.provider_service import ProviderService
+from app.services.reasoning_service import ReasoningService, reasoning_text
 
 logger = get_logger(__name__)
 
@@ -67,12 +68,13 @@ def _chat_event(
     content: str = "",
     message: str | None = None,
     error: str | None = None,
+    reasoning: str = "",
 ) -> dict[str, Any]:
     """
     Builds one SSE frame.
 
-    Single place where the wire format is defined, so start / token / complete
-    / error cannot drift apart.
+    Single place where the wire format is defined, so start / reasoning / token
+    / complete / error cannot drift apart.
     """
     event: dict[str, Any] = {
         "type": event_type,
@@ -92,6 +94,10 @@ def _chat_event(
             "role": "assistant",
             "timestamp": _utc_timestamp(),
         }
+        # Only once there is something: a model that does not think never
+        # sends the key, so its frames keep the shape they always had.
+        if reasoning:
+            event["data"]["reasoning"] = reasoning
 
     return event
 
@@ -267,10 +273,14 @@ class ChatAgentService:
         """
         Exécute le graphe de chat et émet les événements SSE au fil de l'eau.
 
-        Forme des frames (start → token* → complete, ou error) :
+        Forme des frames (start → reasoning* → token* → complete, ou error).
+        Les frames "reasoning" n'existent que pour un modèle qui réfléchit :
+        leur "chunk" est un fragment de sa réflexion, et data.reasoning la
+        réflexion accumulée. "complete" la porte aussi, en entier ; les frames
+        "token" ne la répètent pas, le client l'a déjà reçue :
 
             {
-              "type": "start" | "token" | "complete" | "error",
+              "type": "start" | "reasoning" | "token" | "complete" | "error",
               "conversation_id": str,
               "message": str | None,      # réponse finale sur "complete"
               "error": str,               # sur "error" uniquement
@@ -279,6 +289,7 @@ class ChatAgentService:
                 "id": str,                # id du ChatMessage en base
                 "chunk": str | None,      # fragment de cet événement
                 "content": str,           # contenu accumulé jusqu'ici
+                "reasoning": str,         # réflexion accumulée (si le modèle réfléchit)
                 "role": "assistant",
                 "timestamp": "YYYY-MM-DD HH:MM:SS"   # UTC
               }
@@ -306,11 +317,20 @@ class ChatAgentService:
 
         context = await self._resolve_context(conversation)
 
+        # Asked before the graph runs: only a model that can think is asked to,
+        # and the answer is also what the frames below are shaped by.
+        base_url = preference.ai_base_url or ""
+        reasoning = await ReasoningService().supports_reasoning(
+            conversation.ai_provider, conversation.ai_model, base_url
+        )
+
         initial_state = AgentChatState(
             language=conversation.language,
             provider=conversation.ai_provider,
             model=conversation.ai_model,
             api_key=api_key,
+            base_url=base_url,
+            reasoning=reasoning,
             recommendations=_format_recommendations(context["recommandations"]),
             score=str(context["score_global"])
             if context["score_global"] is not None
@@ -331,6 +351,7 @@ class ChatAgentService:
                 "model": conversation.ai_model,
                 "history_messages": len(history),
                 "context_source": context["source"],
+                "reasoning": reasoning,
             },
         )
 
@@ -339,6 +360,7 @@ class ChatAgentService:
         # key when the message is finally inserted.
         assistant_message_id = uuid.uuid4()
         accumulated = ""
+        thought = ""
 
         yield _chat_event(
             "start",
@@ -358,6 +380,20 @@ class ChatAgentService:
                 # (dont la question de l'utilisateur) : on ne garde que les tokens du LLM.
                 if not isinstance(chunk, AIMessageChunk):
                     continue
+
+                # A chunk carries thinking or answer text, rarely both: each
+                # gets its own frame, thinking first.
+                thinking = reasoning_text(chunk)
+                if thinking:
+                    thought += thinking
+                    yield _chat_event(
+                        "reasoning",
+                        conversation_id=conversation.id,
+                        message_id=assistant_message_id,
+                        chunk=thinking,
+                        content=accumulated,
+                        reasoning=thought,
+                    )
 
                 text = _chunk_text(chunk)
                 if not text:
@@ -391,6 +427,7 @@ class ChatAgentService:
                     accumulated,
                     is_partial=True,
                     message_id=assistant_message_id,
+                    reasoning=thought,
                 )
             raise
 
@@ -409,6 +446,7 @@ class ChatAgentService:
             accumulated,
             is_partial=False,
             message_id=assistant_message_id,
+            reasoning=thought,
         )
 
         self.logger.info(
@@ -424,6 +462,7 @@ class ChatAgentService:
             chunk=None,
             content=accumulated,
             message=accumulated,
+            reasoning=thought,
         )
 
     # -------------------------------------------------------------------------
@@ -436,6 +475,7 @@ class ChatAgentService:
         *,
         is_partial: bool,
         message_id: uuid.UUID | None = None,
+        reasoning: str = "",
     ) -> None:
         """
         Stores the assistant's answer in its OWN session, then commits.
@@ -458,6 +498,7 @@ class ChatAgentService:
                     content=content,
                     is_partial=is_partial,
                     message_id=message_id,
+                    reasoning=reasoning or None,
                 )
                 conversation = await repo.get_by_id(conversation_id)
                 if conversation is not None:
