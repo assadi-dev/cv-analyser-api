@@ -278,6 +278,77 @@ class ChatAgentService:
         }
 
     # -------------------------------------------------------------------------
+    # Prompt building — shared by the stream and the context gauge
+    # -------------------------------------------------------------------------
+    @staticmethod
+    def _prompt_state(
+        conversation: ChatConversation,
+        context: dict[str, Any],
+        *,
+        question: str,
+        api_key: str = "",
+        base_url: str = "",
+        reasoning: bool = False,
+    ) -> AgentChatState:
+        """The graph state for one turn, with the history still to be filled in."""
+        return AgentChatState(
+            language=conversation.language,
+            provider=conversation.ai_provider,
+            model=conversation.ai_model,
+            api_key=api_key,
+            base_url=base_url,
+            reasoning=reasoning,
+            recommendations=_format_recommendations(context["recommandations"]),
+            score=str(context["score_global"])
+            if context["score_global"] is not None
+            else "non calculé",
+            job_description=context["job_description"] or "",
+            cv=context["cv_text"] or "",
+            messages=[],
+            user_message=question,
+            summary=render_summary(conversation.summary),
+        )
+
+    @staticmethod
+    def _fit_history(
+        state: AgentChatState, history: list[ChatMessage], question: str
+    ) -> list[ChatMessage]:
+        """
+        Hard ceiling on the prompt, whatever compaction has or has not done:
+        what is left of the budget once everything fixed is counted goes to
+        the most recent messages, oldest dropped first.
+        """
+        fixed_tokens = estimate_tokens(build_system_prompt(state)) + estimate_tokens(question)
+        return fit_history(
+            history,
+            settings.chat_context_budget_tokens
+            - settings.chat_reply_reserve_tokens
+            - fixed_tokens,
+        )
+
+    async def estimate_context_tokens(self, conversation: ChatConversation) -> int:
+        """
+        Estimated size, in tokens, of the prompt the next question would get.
+
+        Built exactly as a turn builds it — CV, job offer, score, recommendations,
+        recap and the messages that still fit — only without a question. That is
+        what fills the model's context window now, and it follows compaction:
+        once older messages are folded into the recap, the figure drops.
+
+        An estimate (see estimate_tokens), not the provider's count.
+        """
+        history = await ChatConversationRepository(self.db).recent_messages(
+            conversation.id,
+            limit=HISTORY_WINDOW,
+            after_seq=conversation.summarized_up_to_seq,
+        )
+        state = self._prompt_state(
+            conversation, await self._resolve_context(conversation), question=""
+        )
+        state["messages"] = _to_lc_messages(self._fit_history(state, history, ""))
+        return estimate_tokens(build_system_prompt(state))
+
+    # -------------------------------------------------------------------------
     # Phase 2 — stream the answer
     # -------------------------------------------------------------------------
     async def stream_chat(
@@ -344,36 +415,15 @@ class ChatAgentService:
             conversation.ai_provider, conversation.ai_model, base_url
         )
 
-        initial_state = AgentChatState(
-            language=conversation.language,
-            provider=conversation.ai_provider,
-            model=conversation.ai_model,
+        initial_state = self._prompt_state(
+            conversation,
+            context,
+            question=question,
             api_key=api_key,
             base_url=base_url,
             reasoning=reasoning,
-            recommendations=_format_recommendations(context["recommandations"]),
-            score=str(context["score_global"])
-            if context["score_global"] is not None
-            else "non calculé",
-            job_description=context["job_description"] or "",
-            cv=context["cv_text"] or "",
-            messages=[],
-            user_message=question,
-            summary=render_summary(conversation.summary),
         )
-
-        # Hard ceiling on the prompt, whatever compaction has or has not done:
-        # what is left of the budget once everything fixed is counted goes to
-        # the most recent messages, oldest dropped first.
-        fixed_tokens = estimate_tokens(build_system_prompt(initial_state)) + estimate_tokens(
-            question
-        )
-        history = fit_history(
-            history,
-            settings.chat_context_budget_tokens
-            - settings.chat_reply_reserve_tokens
-            - fixed_tokens,
-        )
+        history = self._fit_history(initial_state, history, question)
         initial_state["messages"] = _to_lc_messages(history)
 
         # Ne jamais logger initial_state tel quel : il contient la clé API en clair.
