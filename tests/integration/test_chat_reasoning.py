@@ -9,7 +9,9 @@ whole of stream_chat runs — frames, persistence, history — without a model.
 import asyncio
 
 import pytest
-from langchain_core.messages import AIMessageChunk, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
+from langchain_core.messages.ai import UsageMetadata
+from langchain_core.outputs import ChatGeneration, LLMResult
 
 from app.models.chat_conversation import ChatConversation
 from app.models.preference import Preference
@@ -37,19 +39,38 @@ def answer(text: str) -> AIMessageChunk:
 class ScriptedGraph:
     """Stands in for the LangGraph agent: plays its script, remembers the state it got."""
 
-    def __init__(self, script, then_raise: BaseException | None = None):
+    def __init__(
+        self,
+        script,
+        then_raise: BaseException | None = None,
+        *,
+        usage: UsageMetadata | None = None,
+    ):
         self.script = script
         self.then_raise = then_raise
+        # What the model reports when its call ends; None when it reports nothing.
+        self.usage = usage
         self.state = None
+        self.config = None
 
-    async def astream(self, state, stream_mode):
+    async def astream(self, state, stream_mode, config=None):
         self.state = state
+        self.config = config
         # LangGraph also re-emits the question: the service has to skip it.
         yield HumanMessage(content=state["user_message"]), {}
         for chunk in self.script:
             yield chunk, {}
         if self.then_raise:
             raise self.then_raise
+        # The model's call ends: LangChain tells every callback of the graph config.
+        for callback in (config or {}).get("callbacks", []):
+            callback.on_llm_end(
+                LLMResult(
+                    generations=[
+                        [ChatGeneration(message=AIMessage(content="ok", usage_metadata=self.usage))]
+                    ]
+                )
+            )
 
 
 class SameSession:

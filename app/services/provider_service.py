@@ -87,6 +87,7 @@ class ProviderService:
                         model=model,
                         api_key=api_key,
                         temperature=temperature,
+                        stream_usage=True,
                     )
 
                 case "anthropic":
@@ -137,6 +138,9 @@ class ProviderService:
                         api_key=api_key,
                         base_url="https://openrouter.ai/api/v1",
                         temperature=temperature,
+                        # Not on by default for a custom base_url: without it the
+                        # stream carries no usage, so no tokens could be counted.
+                        stream_usage=True,
                     )
 
                 case "ollama":

@@ -96,6 +96,10 @@ class ChatMessageResponse(IDSchema):
     content: str
     # The model's thinking, for an answer from a model that exposes it.
     reasoning: str | None = None
+    # Tokens generated for this message; reasoning_tokens is the part of it spent
+    # thinking. Both 0 for a user message.
+    output_tokens: int = 0
+    reasoning_tokens: int = 0
     is_partial: bool
     created_at: datetime
 

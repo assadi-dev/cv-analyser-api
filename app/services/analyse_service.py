@@ -25,6 +25,7 @@ from app.repositories.user_repo import UserRepository
 from app.schemas.analyse import AnalyseRequest
 from app.services.cv_parser_services import CVParserService
 from app.services.provider_service import ProviderService
+from app.services.token_usage_service import TokenUsageTracker
 
 logger = get_logger(__name__)
 
@@ -156,8 +157,10 @@ class AnalyseService:
         # ---------------------------------------------------------------
         final_state: dict[str, Any] = {}
         yielded_event_count = 0
+        # Sums the tokens of every LLM call in the graph (scoring, recommendations).
+        usage = TokenUsageTracker()
 
-        async for step_output in analyse_graph.astream(initial_state):
+        async for step_output in analyse_graph.astream(initial_state, config=usage.config):
             for node_name, updates in step_output.items():
                 # Each node accumulates all previous events + its own new ones.
                 # Slice from where we left off to yield only the new ones.
@@ -166,6 +169,14 @@ class AnalyseService:
                     yield {**event, "analyse_id": str(analyse.id)}
                 yielded_event_count = len(all_events)
                 final_state.update(updates)
+
+        usage.log(
+            logger,
+            "analysis",
+            provider=preference.ai_provider,
+            model=preference.ai_model,
+            analyse_id=str(analyse.id),
+        )
 
         # ---------------------------------------------------------------
         # Step 6 — Persist the results onto the row created at step 3
@@ -281,14 +292,24 @@ class AnalyseService:
         # ---------------------------------------------------------------
         final_state: dict[str, Any] = {}
         yielded_event_count = 0
+        # Sums the tokens of every LLM call in the graph (scoring, recommendations).
+        usage = TokenUsageTracker()
 
-        async for step_output in analyse_graph.astream(initial_state):
+        async for step_output in analyse_graph.astream(initial_state, config=usage.config):
             for node_name, updates in step_output.items():
                 all_events: list[dict] = updates.get("stream_events", [])
                 for event in all_events[yielded_event_count:]:
                     yield {**event, "analyse_id": str(analyse.id)}
                 yielded_event_count = len(all_events)
                 final_state.update(updates)
+
+        usage.log(
+            logger,
+            "analysis",
+            provider=preference.ai_provider,
+            model=preference.ai_model,
+            analyse_id=str(analyse.id),
+        )
 
         # ---------------------------------------------------------------
         # Step 6 — Persist the results onto the row created at step 3

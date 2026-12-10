@@ -85,6 +85,26 @@ class Settings(BaseSettings):
     llm_temperature: float = Field(default=0.3)
 
     # -------------------------------------------------------------------------
+    # Chat compaction — keeps a long thread inside the model's context window
+    # -------------------------------------------------------------------------
+    chat_compaction_enabled: bool = Field(default=True)
+    # The size the prompt of one chat turn should stay under. Deliberately NOT
+    # the model's maximum window: Ollama models often run with a far smaller
+    # num_ctx than they advertise, and quality drops well before the limit.
+    # Lower it for a small local model, raise it for a 128k+ hosted one.
+    chat_context_budget_tokens: int = Field(default=16_000, ge=1_000)
+    # Compaction starts once a turn's prompt reaches this share of the budget,
+    # which leaves room for the turns that happen while it is running.
+    chat_compaction_trigger_ratio: float = Field(default=0.7, gt=0, le=1)
+    # Most recent messages always sent word for word, never summarized.
+    chat_compaction_keep_messages: int = Field(default=6, ge=2)
+    # Most a single compaction run reads: bounds its cost, long threads are
+    # caught up over several runs.
+    chat_compaction_input_max_tokens: int = Field(default=6_000, ge=500)
+    # Room kept in the budget for the answer itself.
+    chat_reply_reserve_tokens: int = Field(default=1_500, ge=0)
+
+    # -------------------------------------------------------------------------
     # File storage
     # -------------------------------------------------------------------------
     upload_dir: str = Field(default="uploads")

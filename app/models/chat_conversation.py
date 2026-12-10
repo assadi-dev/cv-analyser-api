@@ -67,6 +67,22 @@ class ChatConversation(BaseModel):
     )
 
     # -------------------------------------------------------------------------
+    # Compaction — a derived view of the oldest messages, never a replacement
+    # -------------------------------------------------------------------------
+    # The messages themselves are never deleted or edited: the summary can be
+    # thrown away and rebuilt from them at any time. See chat_compaction_service.
+    summary: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON,
+        nullable=True,
+        comment="Structured recap of the messages up to summarized_up_to_seq",
+    )
+    summarized_up_to_seq: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        comment="Last message seq the summary covers; later ones are sent verbatim",
+    )
+
+    # -------------------------------------------------------------------------
     # Presentation
     # -------------------------------------------------------------------------
     title: Mapped[str] = mapped_column(

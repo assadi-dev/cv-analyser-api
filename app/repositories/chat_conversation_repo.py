@@ -10,7 +10,7 @@ import copy
 import uuid
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -74,6 +74,9 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
             job_description=source.job_description,
             score_global=source.score_global,
             recommandations=copy.deepcopy(source.recommandations),
+            # Messages keep their seq in the copy, so the cursor stays valid.
+            summary=copy.deepcopy(source.summary),
+            summarized_up_to_seq=source.summarized_up_to_seq,
             title=source.title,
             last_message_at=source.last_message_at,
             message_count=source.message_count,
@@ -94,6 +97,8 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
                     content=message.content,
                     is_partial=message.is_partial,
                     reasoning=message.reasoning,
+                    output_tokens=message.output_tokens,
+                    reasoning_tokens=message.reasoning_tokens,
                 )
             )
         await self.db.flush()
@@ -177,6 +182,8 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
         is_partial: bool = False,
         message_id: uuid.UUID | None = None,
         reasoning: str | None = None,
+        output_tokens: int = 0,
+        reasoning_tokens: int = 0,
     ) -> ChatMessage:
         """
         Appends a message at the next free seq. Does not commit.
@@ -194,6 +201,8 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
             content=content,
             is_partial=is_partial,
             reasoning=reasoning,
+            output_tokens=output_tokens,
+            reasoning_tokens=reasoning_tokens,
         )
         if message_id is not None:
             message.id = message_id
@@ -234,19 +243,66 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
         *,
         limit: int,
         before_seq: int | None = None,
+        after_seq: int | None = None,
     ) -> list[ChatMessage]:
         """
         The last `limit` messages, returned in ascending seq order.
 
         Used to build the prompt window: the whole transcript is injected into
         the system prompt alongside the CV and the job offer, so it has to be
-        bounded. `before_seq` excludes the turn currently being answered.
+        bounded. `before_seq` excludes the turn currently being answered;
+        `after_seq` excludes what the conversation summary already covers.
         """
         query = select(ChatMessage).where(ChatMessage.conversation_id == conversation_id)
         if before_seq is not None:
             query = query.where(ChatMessage.seq < before_seq)
+        if after_seq is not None:
+            query = query.where(ChatMessage.seq > after_seq)
 
         result = await self.db.execute(
             query.order_by(ChatMessage.seq.desc()).limit(limit)
         )
         return list(reversed(result.scalars().all()))
+
+    async def messages_after(
+        self, conversation_id: uuid.UUID, *, after_seq: int | None
+    ) -> list[ChatMessage]:
+        """Every message past `after_seq` (all of them when None), by ascending seq."""
+        query = select(ChatMessage).where(ChatMessage.conversation_id == conversation_id)
+        if after_seq is not None:
+            query = query.where(ChatMessage.seq > after_seq)
+
+        result = await self.db.execute(query.order_by(ChatMessage.seq.asc()))
+        return list(result.scalars().all())
+
+    async def store_summary(
+        self,
+        conversation_id: uuid.UUID,
+        *,
+        summary: dict[str, Any],
+        up_to_seq: int,
+        expected_cursor: int | None,
+    ) -> bool:
+        """
+        Saves a summary and moves the cursor — only if nobody moved it first.
+
+        Compare-and-set on the cursor: two compactions of the same thread can
+        overlap (two quick turns, two workers), and both read the same stored
+        summary before writing. Without this the second write would silently
+        overwrite the first one's items. Returns False when it lost the race;
+        the caller just drops its result, the next turn compacts again.
+
+        Does not commit.
+        """
+        cursor_unchanged = (
+            ChatConversation.summarized_up_to_seq.is_(None)
+            if expected_cursor is None
+            else ChatConversation.summarized_up_to_seq == expected_cursor
+        )
+        result = await self.db.execute(
+            update(ChatConversation)
+            .where(ChatConversation.id == conversation_id, cursor_unchanged)
+            .values(summary=summary, summarized_up_to_seq=up_to_seq)
+            .returning(ChatConversation.id)
+        )
+        return result.scalar_one_or_none() is not None
