@@ -21,6 +21,7 @@ from app.repositories.preference_repo import PreferenceRepository
 from app.schemas.chat import ChatStreamRequest
 from app.services.provider_service import ProviderService
 from app.services.reasoning_service import ReasoningService, reasoning_text
+from app.services.token_usage_service import TokenUsageTracker
 
 logger = get_logger(__name__)
 
@@ -361,6 +362,9 @@ class ChatAgentService:
         assistant_message_id = uuid.uuid4()
         accumulated = ""
         thought = ""
+        # Counts what the model reads and writes. Passed through the graph's
+        # config so it sees the LLM call inside the node.
+        usage = TokenUsageTracker()
 
         yield _chat_event(
             "start",
@@ -374,7 +378,7 @@ class ChatAgentService:
             # stream_mode="messages" : chaque token produit par le LLM dans un nœud
             # remonte ici sous la forme (chunk, metadata), sans attendre la fin du graphe.
             async for chunk, _metadata in agent_chat_graph.astream(
-                initial_state, stream_mode="messages"
+                initial_state, stream_mode="messages", config=usage.config
             ):
                 # Ce mode réémet aussi les messages écrits dans le state par le nœud
                 # (dont la question de l'utilisateur) : on ne garde que les tokens du LLM.
@@ -453,6 +457,13 @@ class ChatAgentService:
             "Chat reply generated (%d chars)",
             len(accumulated),
             extra={"conversation_id": str(conversation.id)},
+        )
+        usage.log(
+            self.logger,
+            "chat",
+            provider=conversation.ai_provider,
+            model=conversation.ai_model,
+            conversation_id=str(conversation.id),
         )
 
         yield _chat_event(
