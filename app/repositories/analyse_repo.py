@@ -1,5 +1,6 @@
 """Analyse repository."""
 
+import copy
 import uuid
 from typing import TYPE_CHECKING
 
@@ -62,6 +63,37 @@ class AnalyseRepository(BaseRepository[Analyse]):
             conversation_id=conversation_id,
             ai_provider=ai_provider,
             ai_model=ai_model,
+        )
+
+    async def duplicate(
+        self,
+        source: Analyse,
+        *,
+        conversation_id: uuid.UUID | None = None,
+    ) -> Analyse:
+        """
+        An independent copy of an analysis. Does not commit.
+
+        Same owner, inputs, scores, keywords and recommendations — copied, not
+        shared, so editing one never touches the other. The conversation is not
+        carried over by reference: `analyses.conversation_id` is unique, so the
+        caller passes the id of the conversation's own copy (or none).
+        """
+        return await self.create_analyse(
+            user_id=source.user_id,
+            cv_id=source.cv_id,
+            job_description=source.job_description,
+            cv_text=source.cv_text,
+            ai_provider=source.ai_provider,
+            ai_model=source.ai_model,
+            score_global=source.score_global,
+            score_ats=source.score_ats,
+            score_competences=source.score_competences,
+            score_experience=source.score_experience,
+            keywords_found=copy.deepcopy(source.keywords_found),
+            keywords_missing=copy.deepcopy(source.keywords_missing),
+            recommandations=copy.deepcopy(source.recommandations),
+            conversation_id=conversation_id,
         )
 
     async def update_results(
