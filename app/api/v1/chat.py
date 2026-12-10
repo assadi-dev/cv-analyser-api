@@ -6,7 +6,7 @@ import asyncio
 import json
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +16,7 @@ from app.core.exceptions import NotFoundError
 from app.core.logging import get_logger
 from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.schemas.chat import (
+    ChatContextUsage,
     ChatConversationDetail,
     ChatConversationUpdate,
     ChatMessageResponse,
@@ -23,6 +24,7 @@ from app.schemas.chat import (
 )
 from app.schemas.common import DeleteResponse, PaginatedResponse
 from app.services.chat_agent_services import ChatAgentService
+from app.services.chat_context_service import ChatContextService
 
 logger = get_logger(__name__)
 
@@ -96,6 +98,25 @@ async def chat_stream(
             "X-Conversation-Id": str(conversation.id),
         },
     )
+
+
+@router.get(
+    "/context",
+    response_model=ChatContextUsage,
+    summary="Model and context-window usage of a conversation",
+    description=(
+        "The model the conversation runs on, its context window when the provider "
+        "publishes one, and how much of it the next prompt takes (estimated). "
+        "Without `conversation_id`, answers for the model a new conversation would "
+        "start on, with nothing used yet."
+    ),
+)
+async def get_chat_context(
+    conversation_id: uuid.UUID | None = Query(default=None),
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ChatContextUsage:
+    return await ChatContextService(db).usage(uuid.UUID(user_id), conversation_id)
 
 
 @router.get(

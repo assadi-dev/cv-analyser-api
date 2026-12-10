@@ -6,11 +6,16 @@ Supports: OpenAI, Anthropic, Groq, Mistral, OpenRouter, Ollama.
 The lists are fetched live so the settings page never goes stale when a provider
 ships or retires a model. Chat-capable models only: providers also list
 embeddings, speech and moderation models, which are useless as `ai_model`.
+
+The same catalogs also say how large a model's context window is, for the
+providers that publish it (see `ModelCatalogService.context_window`).
 """
 
+import re
+import time
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from cryptography.fernet import InvalidToken
@@ -136,6 +141,90 @@ def parse_ollama_models(payload: Any) -> list[str]:
     ]
 
 
+# ---------------------------------------------------------------------------
+# Context window — one parser per provider payload shape
+# ---------------------------------------------------------------------------
+#
+# Where each provider says it:
+#   anthropic   GET /v1/models/{id}      -> max_input_tokens
+#   groq        GET /openai/v1/models    -> context_window       (per model)
+#   mistral     GET /v1/models           -> max_context_length   (per model)
+#   openrouter  GET /api/v1/models       -> context_length       (per model)
+#   ollama      POST /api/show           -> num_ctx (Modelfile) or <arch>.context_length
+#   openai      says nothing: /v1/models has no size field, so it stays unknown.
+
+_OLLAMA_NUM_CTX = re.compile(r"^\s*num_ctx\s+(\d+)\s*$", re.MULTILINE)
+
+# Window sizes change rarely, and the answer costs one request to a provider.
+_CONTEXT_TTL_SECONDS = 3600.0
+_context_cache: dict[tuple[str, str, str], tuple[float, int]] = {}
+
+
+def _positive_int(value: Any) -> int | None:
+    """`value` when it is a real token count — not a bool, not zero, not a string."""
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
+
+
+def _entry_for(payload: Any, provider: str, model: str) -> dict[str, Any] | None:
+    """The catalog entry for `model`, matched on its id or one of its aliases."""
+    for item in _items(payload, "data", provider):
+        aliases = item.get("aliases")
+        if item["id"] == model or (isinstance(aliases, list) and model in aliases):
+            return item
+    return None
+
+
+def _field_of_entry(provider: str, field: str) -> Callable[[Any, str], int | None]:
+    def parse(payload: Any, model: str) -> int | None:
+        entry = _entry_for(payload, provider, model)
+        return _positive_int(entry.get(field)) if entry else None
+
+    return parse
+
+
+parse_groq_context = _field_of_entry("groq", "context_window")
+parse_mistral_context = _field_of_entry("mistral", "max_context_length")
+parse_openrouter_context = _field_of_entry("openrouter", "context_length")
+
+
+def parse_anthropic_context(payload: Any) -> int | None:
+    """Anthropic answers about one model, not a list."""
+    return _positive_int(payload.get("max_input_tokens")) if isinstance(payload, dict) else None
+
+
+def parse_ollama_context(payload: Any) -> int | None:
+    """
+    What a local model runs with.
+
+    A `num_ctx` in the Modelfile is what the server loads the model with, so it
+    wins; otherwise the architecture's maximum from `model_info`.
+    """
+    if not isinstance(payload, dict):
+        return None
+
+    parameters = payload.get("parameters")
+    if isinstance(parameters, str):
+        match = _OLLAMA_NUM_CTX.search(parameters)
+        if match:
+            return _positive_int(int(match.group(1)))
+
+    model_info = payload.get("model_info")
+    if isinstance(model_info, dict):
+        for key, value in model_info.items():
+            if key.endswith(".context_length"):
+                return _positive_int(value)
+    return None
+
+
+_CONTEXT_PARSERS: dict[str, Callable[[Any, str], int | None]] = {
+    "groq": parse_groq_context,
+    "mistral": parse_mistral_context,
+    "openrouter": parse_openrouter_context,
+}
+
+
 # Providers that answer a single GET with a bearer token: where to ask, and how to read the answer.
 _BEARER_CATALOGS: dict[str, tuple[str, Callable[[Any], list[str]]]] = {
     "openai": (_OPENAI_URL, parse_openai_models),
@@ -240,8 +329,76 @@ class ModelCatalogService:
         )
         return models
 
+    async def context_window(
+        self,
+        provider: AIProvider,
+        model: str,
+        api_key: str = "",
+        base_url: str = "",
+    ) -> int | None:
+        """
+        The context window of `model`, in tokens, or None when it is not known.
+
+        Never raises: this only decorates a screen, and a provider that is down,
+        rejects the key or does not publish a size must not break it. "Not
+        known" and "could not be asked" both come back as None; only a real
+        answer is cached.
+        """
+        cache_key = (provider, model, base_url if provider == "ollama" else "")
+        cached = _context_cache.get(cache_key)
+        if cached and time.monotonic() - cached[0] < _CONTEXT_TTL_SECONDS:
+            return cached[1]
+
+        try:
+            window = await self._fetch_context_window(provider, model, api_key, base_url)
+        except (AIProviderError, BadRequestError) as exc:
+            logger.info(
+                "Context window not available",
+                extra={"provider": provider, "model": model, "reason": str(exc)},
+            )
+            return None
+
+        if window is not None:
+            _context_cache[cache_key] = (time.monotonic(), window)
+        return window
+
+    async def _fetch_context_window(
+        self, provider: AIProvider, model: str, api_key: str, base_url: str
+    ) -> int | None:
+        if provider == "openai":
+            return None
+        if provider in _KEY_REQUIRED and not api_key:
+            return None
+
+        # Checked before the client opens: a bad URL needs no connection.
+        ollama_url = self._validated_ollama_url(base_url) if provider == "ollama" else ""
+
+        async with httpx.AsyncClient(timeout=_TIMEOUT, transport=self._transport) as client:
+            if provider == "anthropic":
+                payload = await self._get_json(
+                    client,
+                    provider,
+                    f"{_ANTHROPIC_URL}/{quote(model, safe='')}",
+                    headers=_anthropic_headers(api_key),
+                )
+                return parse_anthropic_context(payload)
+
+            if provider == "ollama":
+                payload = await self._get_json(
+                    client,
+                    provider,
+                    f"{ollama_url}/api/show",
+                    headers=_bearer(api_key),
+                    json_body={"model": model},
+                )
+                return parse_ollama_context(payload)
+
+            url, _ = _BEARER_CATALOGS[provider]
+            payload = await self._get_json(client, provider, url, headers=_bearer(api_key))
+            return _CONTEXT_PARSERS[provider](payload, model)
+
     async def _list_anthropic(self, client: httpx.AsyncClient, api_key: str) -> list[str]:
-        headers = {"x-api-key": api_key, "anthropic-version": _ANTHROPIC_VERSION}
+        headers = _anthropic_headers(api_key)
         ids: list[str] = []
         after_id: str | None = None
 
@@ -277,11 +434,18 @@ class ModelCatalogService:
         *,
         headers: dict[str, str] | None = None,
         params: dict[str, Any] | None = None,
+        json_body: Any = None,
     ) -> Any:
-        """GETs `url` and returns the decoded JSON, mapping every failure to AIProviderError."""
+        """
+        GETs `url` — POSTs `json_body` when one is given — and returns the decoded
+        JSON, mapping every failure to AIProviderError.
+        """
         label = _PROVIDER_LABELS[provider]
         try:
-            response = await client.get(url, headers=headers, params=params)
+            if json_body is None:
+                response = await client.get(url, headers=headers, params=params)
+            else:
+                response = await client.post(url, headers=headers, json=json_body)
             response.raise_for_status()
             return response.json()
         except httpx.HTTPStatusError as exc:
@@ -304,6 +468,10 @@ class ModelCatalogService:
             raise AIProviderError(
                 provider=provider, detail=f"{label} returned an unreadable response"
             ) from exc
+
+
+def _anthropic_headers(api_key: str) -> dict[str, str]:
+    return {"x-api-key": api_key, "anthropic-version": _ANTHROPIC_VERSION}
 
 
 def _bearer(api_key: str) -> dict[str, str]:

@@ -128,3 +128,31 @@ class ChatConversationDetail(ChatConversationSummary):
     job_description: str | None = None
     recommandations: list[dict[str, Any]] = Field(default_factory=list)
     language: str
+
+
+class ChatContextUsage(AppBaseModel):
+    """
+    How full the model's context window is — what the chat's context button shows.
+
+    `used_tokens` is an estimate of the prompt the next question would get, not
+    a count from the provider.
+    """
+
+    conversation_id: uuid.UUID | None = Field(
+        default=None,
+        description="None before the first message: no conversation exists yet.",
+    )
+    provider: str
+    model: str
+    context_window: int | None = Field(
+        default=None,
+        description=(
+            "The model's context window in tokens. None when the provider does "
+            "not publish it (OpenAI) or could not be asked."
+        ),
+    )
+    used_tokens: int = Field(ge=0)
+    usage_percent: float | None = Field(
+        default=None,
+        description="used_tokens as a share of context_window; None when the window is unknown.",
+    )
