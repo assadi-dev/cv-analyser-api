@@ -10,6 +10,7 @@ import asyncio
 import json
 import uuid
 
+from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
@@ -69,7 +70,7 @@ async def stream_analyse(
 
     service = AnalyseService(db)
 
-    async def event_generator():
+    async def event_generator() -> AsyncGenerator[str, None]:
         try:
             async for event in service.run_stream_candidature(
                 user_id=uuid.UUID(user_id),
@@ -260,7 +261,7 @@ async def stream_analyse_temporary(
         )
 
 
-    async def event_generator():
+    async def event_generator() -> AsyncGenerator[str, None]:
         queue = asyncio.Queue()
         analyse_task = None
         try:
