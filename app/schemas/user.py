@@ -90,6 +90,16 @@ class AIProviderTestResponse(AppBaseModel):
     latency_ms: int | None = None
 
 
+class AIProviderModelsResponse(AppBaseModel):
+    """Models a provider currently exposes to the caller's credentials."""
+
+    provider: AIProvider
+    models: list[str] = Field(
+        default_factory=list,
+        description="Model identifiers usable as `ai_model`, sorted alphabetically.",
+    )
+
+
 class UserResponse(IDSchema, TimestampSchema):
     """Full user profile response."""
 
