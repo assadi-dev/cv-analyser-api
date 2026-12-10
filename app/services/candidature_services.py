@@ -2,8 +2,11 @@
 from app.schemas.candidature import CandidatureUpdate
 from app.core.exceptions import NotFoundError
 from sqlalchemy.ext.asyncio.session import AsyncSession
+from app.models.analyse import Analyse
 from app.models.kanban import Kanban
+from app.repositories.analyse_repo import AnalyseRepository
 from app.repositories.candidature_repo import CandidatureRepository
+from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.repositories.contact_repo import ContactRepository
 from app.repositories.cv_repo import CVRepository
 from app.repositories.kanban_repo import KanbanRepository
@@ -53,6 +56,8 @@ class CandidatureService:
         self.candidature_repo = CandidatureRepository(db)
         self.contact_repo = ContactRepository(db)
         self.cv_repo = CVRepository(db)
+        self.analyse_repo = AnalyseRepository(db)
+        self.conversation_repo = ChatConversationRepository(db)
         self.kanban_repo = KanbanRepository(db)
 
     async def _assert_cv_owned(self, user_id: uuid.UUID, cv_id: uuid.UUID | None) -> None:
@@ -68,9 +73,44 @@ class CandidatureService:
         if await self.cv_repo.get_by_user_and_id(user_id, cv_id) is None:
             raise NotFoundError(resource="CV", resource_id=str(cv_id))
 
+    async def _copy_analyse_for(
+        self, user_id: uuid.UUID, analyse_id: uuid.UUID | None
+    ) -> Analyse | None:
+        """
+        Gives a new candidature its own copy of an analysis.
+
+        One analysis record per candidature, even for the same offer: nothing is
+        shared, so re-analysing or chatting on one never changes another. The
+        copy carries the scores, the recommendations and — when the analysis has
+        one — a copy of the chat conversation as it stands.
+
+        `analyse_id` comes from the client, so it must be the user's (same
+        reasoning as `_assert_cv_owned`): the foreign key alone would copy
+        someone else's analysis, chat included. Answered as not found.
+        """
+        if analyse_id is None:
+            return None
+
+        source = await self.analyse_repo.get_by_user_and_id(user_id, analyse_id)
+        if source is None:
+            raise NotFoundError(resource="Analyse", resource_id=str(analyse_id))
+
+        conversation_id = None
+        if source.conversation_id is not None:
+            conversation = await self.conversation_repo.get_for_user_with_messages(
+                source.conversation_id, user_id
+            )
+            if conversation is not None:
+                conversation_id = (await self.conversation_repo.duplicate(conversation)).id
+
+        return await self.analyse_repo.duplicate(source, conversation_id=conversation_id)
+
     async def create_candidature(self, inputs: CandidatureCreate, user_id: uuid.UUID) -> CandidatureResponse:
         await self._assert_cv_owned(user_id, inputs.cv_id)
+        analyse = await self._copy_analyse_for(user_id, inputs.analyse_id)
         candidature = CandidatureFactory.candidature_create_to_model(inputs, user_id)
+        if analyse is not None:
+            candidature.analyse_id = analyse.id
         candidature = await self.candidature_repo.create_candidature(candidature)
         # Same transaction as the candidature itself: a card without a board
         # entry would sort last in every list until someone noticed.

@@ -41,6 +41,7 @@ class CandidatureFactory:
         return CandidatureResponse(
             id=candidature.id,
             cv_id=candidature.cv_id,
+            analyse_id=candidature.analyse_id,
             company_name=candidature.company_name,
             company_city=candidature.company_city,
             company_region=candidature.company_region,

@@ -57,6 +57,16 @@ class CandidatureCreate(AppBaseModel):
 
     # Application data
     cv_id: uuid.UUID | None = Field(default=None)
+    analyse_id: uuid.UUID | None = Field(
+        default=None,
+        description=(
+            "Analysis the candidature is created from, when there is one. The "
+            "candidature does not share it: it gets its own copy — scores, "
+            "recommendations and a copy of the chat conversation — taken at "
+            "that moment, so every candidature has its own analysis record, "
+            "even for the same offer. Must belong to the caller."
+        ),
+    )
     # Required: the offer text is what an analysis of this candidature runs on,
     # so one without it could never be pre-filled. Whitespace-only counts as
     # missing. (Editing keeps it optional — see CandidatureUpdate.)
