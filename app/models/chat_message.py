@@ -65,6 +65,23 @@ class ChatMessage(BaseModel):
         nullable=True,
         comment="What the model thought before answering, when it exposes it",
     )
+    # What the provider reported for the call that wrote this message. 0 is also
+    # what a provider that reports no usage leaves behind, and what a user
+    # message has: nothing was generated for it.
+    output_tokens: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+        comment="Tokens the model generated for this message (0 for a user message)",
+    )
+    reasoning_tokens: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+        comment="Of output_tokens, those spent thinking, when the provider splits them out",
+    )
 
     conversation: Mapped["ChatConversation"] = relationship(
         "ChatConversation", back_populates="messages"

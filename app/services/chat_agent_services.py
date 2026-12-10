@@ -468,6 +468,10 @@ class ChatAgentService:
                     is_partial=True,
                     message_id=assistant_message_id,
                     reasoning=thought,
+                    # Whatever the provider had reported by then: usually
+                    # nothing, since an interrupted call never ends.
+                    output_tokens=usage.output_tokens,
+                    reasoning_tokens=usage.reasoning_tokens,
                 )
             raise
 
@@ -487,6 +491,8 @@ class ChatAgentService:
             is_partial=False,
             message_id=assistant_message_id,
             reasoning=thought,
+            output_tokens=usage.output_tokens,
+            reasoning_tokens=usage.reasoning_tokens,
         )
 
         self.logger.info(
@@ -567,6 +573,8 @@ class ChatAgentService:
         is_partial: bool,
         message_id: uuid.UUID | None = None,
         reasoning: str = "",
+        output_tokens: int = 0,
+        reasoning_tokens: int = 0,
     ) -> None:
         """
         Stores the assistant's answer in its OWN session, then commits.
@@ -590,6 +598,8 @@ class ChatAgentService:
                     is_partial=is_partial,
                     message_id=message_id,
                     reasoning=reasoning or None,
+                    output_tokens=output_tokens,
+                    reasoning_tokens=reasoning_tokens,
                 )
                 conversation = await repo.get_by_id(conversation_id)
                 if conversation is not None:

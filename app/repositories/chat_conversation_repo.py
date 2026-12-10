@@ -97,6 +97,8 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
                     content=message.content,
                     is_partial=message.is_partial,
                     reasoning=message.reasoning,
+                    output_tokens=message.output_tokens,
+                    reasoning_tokens=message.reasoning_tokens,
                 )
             )
         await self.db.flush()
@@ -180,6 +182,8 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
         is_partial: bool = False,
         message_id: uuid.UUID | None = None,
         reasoning: str | None = None,
+        output_tokens: int = 0,
+        reasoning_tokens: int = 0,
     ) -> ChatMessage:
         """
         Appends a message at the next free seq. Does not commit.
@@ -197,6 +201,8 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
             content=content,
             is_partial=is_partial,
             reasoning=reasoning,
+            output_tokens=output_tokens,
+            reasoning_tokens=reasoning_tokens,
         )
         if message_id is not None:
             message.id = message_id
