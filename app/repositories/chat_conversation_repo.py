@@ -6,6 +6,7 @@ single repository: the conversation is the aggregate root and the only place
 where ownership is checked.
 """
 
+import copy
 import uuid
 from typing import Any
 
@@ -57,6 +58,46 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
             .options(selectinload(ChatConversation.messages))
         )
         return result.scalar_one_or_none()
+
+    async def duplicate(self, source: ChatConversation) -> ChatConversation:
+        """
+        An independent copy of a conversation, messages included. Does not commit.
+
+        `source.messages` must be loaded (see get_for_user_with_messages). The
+        copy keeps the analysis snapshot, the title and every message in order,
+        so it can be resumed as it stands — and from then on it lives on its own:
+        messages added to either side never show up on the other.
+        """
+        duplicate = ChatConversation(
+            user_id=source.user_id,
+            cv_text=source.cv_text,
+            job_description=source.job_description,
+            score_global=source.score_global,
+            recommandations=copy.deepcopy(source.recommandations),
+            title=source.title,
+            last_message_at=source.last_message_at,
+            message_count=source.message_count,
+            is_archived=source.is_archived,
+            ai_provider=source.ai_provider,
+            ai_model=source.ai_model,
+            language=source.language,
+        )
+        self.db.add(duplicate)
+        await self.db.flush()
+
+        for message in source.messages:
+            self.db.add(
+                ChatMessage(
+                    conversation_id=duplicate.id,
+                    seq=message.seq,
+                    role=message.role,
+                    content=message.content,
+                    is_partial=message.is_partial,
+                )
+            )
+        await self.db.flush()
+        await self.db.refresh(duplicate)
+        return duplicate
 
     async def list_for_user(
         self,
