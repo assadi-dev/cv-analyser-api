@@ -94,6 +94,8 @@ class ChatMessageResponse(IDSchema):
     seq: int
     role: Literal["user", "assistant"]
     content: str
+    # The model's thinking, for an answer from a model that exposes it.
+    reasoning: str | None = None
     is_partial: bool
     created_at: datetime
 

@@ -60,6 +60,11 @@ class ChatMessage(BaseModel):
         server_default="false",
         comment="True when the client disconnected before the answer was complete",
     )
+    reasoning: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="What the model thought before answering, when it exposes it",
+    )
 
     conversation: Mapped["ChatConversation"] = relationship(
         "ChatConversation", back_populates="messages"
