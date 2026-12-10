@@ -17,6 +17,11 @@ from app.schemas.user import AIProviderTestResponse
 
 logger = get_logger(__name__)
 
+# Extended thinking on Anthropic: the thinking budget, and the ceiling on the
+# whole reply (thinking included), which has to stay above that budget.
+_ANTHROPIC_THINKING_BUDGET = 2048
+_ANTHROPIC_MAX_TOKENS = 8192
+
 # Derive a valid 32-byte Fernet key from SECRET_KEY using SHA-256.
 # Fernet expects exactly 32 url-safe base64-encoded bytes (44 chars with padding).
 import base64
@@ -53,6 +58,7 @@ class ProviderService:
         api_key: str,
         base_url: str = "",
         temperature: float = settings.llm_temperature,
+        reasoning: bool = False,
     ) -> BaseChatModel:
         """
         Instantiates a LangChain LLM for the given provider.
@@ -62,6 +68,10 @@ class ProviderService:
             model:       Model identifier (e.g. gpt-4o, claude-3-5-sonnet-20241022).
             api_key:     Plain-text API key (pre-decrypted).
             temperature: LLM temperature (default 0.1 for consistent outputs).
+            reasoning:   Ask the model to think and return it. Only for a model
+                         ReasoningService.supports_reasoning() accepted: some
+                         providers refuse the request otherwise. Ignored by
+                         providers that cannot expose it.
 
         Returns:
             LangChain BaseChatModel instance.
@@ -81,6 +91,20 @@ class ProviderService:
 
                 case "anthropic":
                     from langchain_anthropic import ChatAnthropic
+                    if reasoning:
+                        # Extended thinking has its own rules: the temperature
+                        # must be 1, and max_tokens must exceed the thinking
+                        # budget, which itself starts at 1024.
+                        return ChatAnthropic(
+                            model=model,
+                            api_key=api_key,
+                            temperature=1,
+                            max_tokens=_ANTHROPIC_MAX_TOKENS,
+                            thinking={
+                                "type": "enabled",
+                                "budget_tokens": _ANTHROPIC_THINKING_BUDGET,
+                            },
+                        )
                     return ChatAnthropic(
                         model=model,
                         api_key=api_key,
@@ -93,6 +117,9 @@ class ProviderService:
                         model=model,
                         api_key=api_key,
                         temperature=temperature,
+                        # "parsed" puts the thinking in its own field; the
+                        # default "raw" would leave <think> tags in the answer.
+                        reasoning_format="parsed" if reasoning else None,
                     )
 
                 case "mistral":
@@ -118,6 +145,10 @@ class ProviderService:
                         model=model,
                         temperature=temperature,
                         base_url=base_url or "http://localhost:11434",
+                        # None, not False: a model asked nothing keeps its own
+                        # default, and False would also switch off a model that
+                        # thinks by default.
+                        reasoning=True if reasoning else None,
                     )
 
                 case _:
