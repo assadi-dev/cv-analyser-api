@@ -14,31 +14,21 @@ RecommendationDetail = Literal["concise", "detailed"]
 
 
 class UserProfileUpdate(AppBaseModel):
-    """Schema for updating user profile info."""
+    """Schema for updating user profile info. What identifies the account (email, sign-in) is out of reach here."""
 
     first_name: str | None = Field(default=None, max_length=100)
     last_name: str | None = Field(default=None, max_length=100)
     professional_title: str | None = Field(default=None, max_length=200)
-    avatar_url: str | None = Field(default=None)
-    email: str | None = Field(default=None)
-    auth_provider: str | None = Field(default=None)
-    email_verified: bool | None = Field(default=None)
-    is_active: bool | None = Field(default=None)
 
 
 
 class UserProfileUpdateResponse(AppBaseModel):
-    """Schema for updating user profile info."""
+    """The profile after an update."""
 
     first_name: str | None = Field(default=None, max_length=100)
     last_name: str | None = Field(default=None, max_length=100)
     professional_title: str | None = Field(default=None, max_length=200)
     full_name: str | None = Field(default=None, max_length=200)
-    avatar_url: str | None = Field(default=None)
-    email: str | None = Field(default=None)
-    auth_provider: str | None = Field(default=None)
-    email_verified: bool | None = Field(default=None)
-    is_active: bool | None = Field(default=None)
     created_at: datetime | None = Field(default=None)
     updated_at: datetime | None = Field(default=None)
 
@@ -74,9 +64,15 @@ class AIProviderUpdate(AppBaseModel):
                     "OpenAI-compatible API of a custom service. Ignored by the others.",
     )
 
+    keep_ai_key: bool = Field(
+        default=False,
+        description="Use the key already saved, for the same service at the same address. "
+                    "Ignored when ai_api_key is given. For saving only: a test without a body uses the saved key.",
+    )
+
     @model_validator(mode="after")
     def validate_credentials(self) -> "AIProviderUpdate":
-        if self.ai_provider not in ("ollama", "custom") and not self.ai_api_key:
+        if self.ai_provider not in ("ollama", "custom") and not (self.ai_api_key or self.keep_ai_key):
             raise ValueError(f"ai_api_key is required for provider '{self.ai_provider}'")
         if self.ai_provider == "custom" and not (self.ai_base_url or "").strip():
             raise ValueError("ai_base_url is required for a custom service")
@@ -129,7 +125,8 @@ class UserResponse(IDSchema, TimestampSchema):
     auth_provider: str
     ai_provider: AIProvider
     ai_model: str
-    ai_api_key: str | None = None  # encrypted
+    has_ai_key: bool = Field(default=False, description="A key is saved. The key itself never comes back.")
+    ai_configured: bool = Field(default=False, description="False while the default service was never confirmed.")
     ai_base_url: str | None = None
     preferred_language: Language
     ats_threshold: int
@@ -166,7 +163,8 @@ class UserResponse(IDSchema, TimestampSchema):
                     # Flattened preference fields
                     "ai_provider": preferences.ai_provider,
                     "ai_model": preferences.ai_model,
-                    "ai_api_key": preferences.ai_api_key_encrypted,
+                    "has_ai_key": bool(preferences.ai_api_key_encrypted),
+                    "ai_configured": preferences.ai_configured,
                     "ai_base_url": preferences.ai_base_url,
                     "preferred_language": preferences.preferred_language,
                     "ats_threshold": preferences.ats_threshold,
@@ -182,7 +180,8 @@ class UserResponse(IDSchema, TimestampSchema):
             if isinstance(preferences, dict):
                 data["ai_provider"] = preferences.get("ai_provider")
                 data["ai_model"] = preferences.get("ai_model")
-                data["ai_api_key"] = preferences.get("ai_api_key_encrypted")
+                data["has_ai_key"] = bool(preferences.get("ai_api_key_encrypted"))
+                data["ai_configured"] = bool(preferences.get("ai_configured"))
                 data["ai_base_url"] = preferences.get("ai_base_url")
                 data["preferred_language"] = preferences.get("preferred_language")
                 data["ats_threshold"] = preferences.get("ats_threshold")

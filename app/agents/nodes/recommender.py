@@ -25,8 +25,16 @@ class Recommendation(BaseModel):
     impact: Literal["high", "medium", "low"] = Field(..., description="Impact of recommendation")
 
 
-def _build_recommender_system_prompt(language: str) -> str:
+# What the "Conseils" setting of the user asks for.
+_DESCRIPTION_RULES = {
+    "concise": "one sentence that says what to change, max 120 chars",
+    "detailed": "what to change, why it matters for this offer, and an example of wording when it helps, max 400 chars",
+}
+
+
+def _build_recommender_system_prompt(language: str, detail: str = "detailed") -> str:
     lang = "French" if language == "fr" else "English"
+    description_rule = _DESCRIPTION_RULES.get(detail, _DESCRIPTION_RULES["detailed"])
     return f"""You are an expert career coach and CV optimization specialist.
 Based on the CV-job match analysis, generate clear, actionable recommendations.
 IMPORTANT: All text fields (title, description) MUST be written in {lang}.
@@ -36,7 +44,7 @@ Respond ONLY with a valid JSON array of recommendation objects:
    {{
         "type": "warning|success|info",
         "title": "<short title in {lang} (max 60 chars)>",
-        "description": "<actionable explanation in {lang} (max 200 chars)>",
+        "description": "<in {lang}: {description_rule}>",
         "impact": "high|medium|low"
     }}
 ]
@@ -116,7 +124,7 @@ async def generate_recommendations_node(state: AnalyseState) -> dict:
     # keeps SystemMessage/HumanMessage instances literal, so a "{input}"
     # placeholder would reach the LLM as-is instead of carrying the analysis.
     messages = [
-        SystemMessage(content=_build_recommender_system_prompt(language)),
+        SystemMessage(content=_build_recommender_system_prompt(language, state.get("recommendation_detail", "detailed"))),
         HumanMessage(content=_build_recommender_prompt(state)),
     ]
 

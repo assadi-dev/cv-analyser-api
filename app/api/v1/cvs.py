@@ -70,7 +70,8 @@ async def read_cv_file(
     return FileResponse(
         path,
         media_type=MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"),
-        filename=cv.name,
+        # The user can rename a CV: the file keeps the extension that opens it.
+        filename=cv.name if cv.name.lower().endswith(path.suffix.lower()) else f"{cv.name}{path.suffix}",
         content_disposition_type="inline" if path.suffix.lower() == ".pdf" else "attachment",
         headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
     )
@@ -118,9 +119,9 @@ async def extract_cv(
 @router.put(
     "/{cv_id}",
     response_model=CVResponse,
-    summary="Update a CV",
+    summary="Rename a CV",
 )
-async def update_cv(
+async def rename_cv(
     cv_id: uuid.UUID,
     body: CVUpdateRequest,
     user_id: str = Depends(get_current_user_id),
@@ -128,8 +129,8 @@ async def update_cv(
 
 ) -> CVResponse:
     cv_service = CVService(db)
-    cv = await cv_service.update_cv(cv_id, body)
-    logger.info("CV updated", extra={"user_id": user_id, "cv_id": str(cv_id)})
+    cv = await cv_service.rename_cv(uuid.UUID(user_id), cv_id, body.name)
+    logger.info("CV renamed", extra={"user_id": user_id, "cv_id": str(cv_id)})
     return CVResponse.model_validate(cv)
 
 
@@ -159,7 +160,7 @@ async def delete_cv(
     db: AsyncSession = Depends(get_db),
 ) -> DeleteResponse:
     cv_service = CVService(db)
-    await cv_service.delete_cv(cv_id)
+    await cv_service.delete_cv(uuid.UUID(user_id), cv_id)
     return DeleteResponse(message="CV deleted successfully", id=cv_id)
 
 

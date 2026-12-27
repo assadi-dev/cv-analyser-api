@@ -1,4 +1,4 @@
-from app.schemas.user import AIProvider
+from app.schemas.user import Language, RecommendationDetail
 from datetime import datetime
 from typing import Any, Literal
 
@@ -31,15 +31,10 @@ class PreferenceResponse(AppBaseModel):
 
 
 class PreferenceUpdateRequest(AppBaseModel):
-    """Update preference request."""
-    ai_provider: str | None = Field(None, description="AI provider")
-    ai_model: str | None = Field(None, description="AI model")
-    ai_api_key_encrypted: str | None = Field(None, description="AI API key encrypted")
-    ai_base_url: str | None = Field(None, description="AI Provider base URL")
-    preferred_language: str | None = Field(None, description="Preferred language")
-    ats_threshold: int | None = Field(None, description="ATS threshold")
-    recommendation_detail: str | None = Field(None, description="Recommendation detail")
-
+    """What an analysis is written like. The AI service has its own route, which checks its address."""
+    preferred_language: Language | None = Field(None, description="Preferred language")
+    ats_threshold: int | None = Field(None, ge=0, le=100, description="ATS threshold")
+    recommendation_detail: RecommendationDetail | None = Field(None, description="Recommendation detail")
 
 
 class PreferencesResponseByUser(AppBaseModel):
@@ -62,11 +57,7 @@ class ProviderPreferencesResponse(AppBaseModel):
     """User preferences response."""
     ai_provider: str = Field(..., description="AI provider")
     ai_model: str = Field(..., description="AI model")
-    ai_api_key: str | None = Field(
-        default=None,
-        description="Plain-text API key — stored encrypted at rest. "
-                    "Omit for Ollama (no key required).",
-    )
+    has_ai_key: bool = Field(default=False, description="A key is saved. The key itself never comes back.")
     ai_base_url: str | None = Field(
         default=None,
         description="Local Ollama server URL (e.g. http://localhost:11434)",
@@ -88,7 +79,7 @@ class ProviderPreferencesResponse(AppBaseModel):
                     "id": str(preferences.id),
                     "ai_provider": preferences.ai_provider,
                     "ai_model": preferences.ai_model,
-                    "ai_api_key": preferences.ai_api_key_encrypted,
+                    "has_ai_key": bool(preferences.ai_api_key_encrypted),
                     "ai_base_url": preferences.ai_base_url,
                     "preferred_language": preferences.preferred_language,
                 
@@ -102,7 +93,7 @@ class ProviderPreferencesResponse(AppBaseModel):
             if isinstance(preferences, dict):
                 data["ai_provider"] = preferences.get("ai_provider")
                 data["ai_model"] = preferences.get("ai_model")
-                data["ai_api_key"] = preferences.get("ai_api_key_encrypted")
+                data["has_ai_key"] = bool(preferences.get("ai_api_key_encrypted"))
                 data["ai_base_url"] = preferences.get("ai_base_url")
                 data["preferred_language"] = preferences.get("preferred_language")
             

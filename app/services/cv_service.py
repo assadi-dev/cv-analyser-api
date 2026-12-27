@@ -9,7 +9,6 @@ from app.services.cv_parser_services import CVParserService
 from fastapi import UploadFile
 from app.services.cv_upload_services import CVUploadService
 from app.core.exceptions import CVTextUnreadableError, NotFoundError
-from app.schemas.cv import CVUpdateRequest
 from app.repositories.cv_repo import CVRepository
 from app.factory.cv_factory import CVFactory
 from app.schemas.cv_upload import CVUploadResult
@@ -102,54 +101,57 @@ class CVService:
 
     async def create_cv(self, user_id: str, input: CVUploadResult) -> CV:
         """
-        Create a new CV for a user.
+        Create a new CV for a user: the default one when they have none.
         """
-       
         cv = CVFactory.create_from_upload_result_to_model(user_id, input)
+        cv.is_default = await self.cv_repo.get_default_for_user(cv.user_id) is None
         await self.cv_repo.create_cv(cv)
         return cv
 
-    async def update_cv(self, cv_id: uuid.UUID, inputs: CVUpdateRequest) -> CV:
-        """
-        Update a CV for a user.
-        """
-        existing_cv = await self.cv_repo.get_by_id(cv_id)
-        inputs_dict = inputs.model_dump(exclude_none=True) if hasattr(inputs, "model_dump") else inputs
-
-        if not existing_cv:
-            raise NotFoundError(resource="CV", resource_id=cv_id)
-        
-        CVFactory.update_request_to_model(existing_cv, inputs_dict)
-
-        await self.cv_repo.update_cv(cv_id, inputs_dict)
-        return existing_cv
-
-    async def delete_cv(self, cv_id: uuid.UUID) -> None:
-        """
-        Delete a CV for a user.
-        """
-        cv = await self.cv_repo.get_by_id(cv_id)
+    async def _owned_cv(self, user_id: uuid.UUID, cv_id: uuid.UUID) -> CV:
+        """One of the user's CVs. Raises NotFoundError for anybody else's."""
+        cv = await self.cv_repo.get_by_user_and_id(user_id, cv_id)
         if cv is None:
             raise NotFoundError(resource="CV", resource_id=str(cv_id))
-        await self.cv_repo.delete_cv(cv_id)
+        return cv
+
+    async def rename_cv(self, user_id: uuid.UUID, cv_id: uuid.UUID, name: str) -> CV:
+        """
+        Rename one of the user's CVs.
+        """
+        cv = await self._owned_cv(user_id, cv_id)
+        cv.name = name
+        await self.db.commit()
+        await self.db.refresh(cv)
+        return cv
+
+    async def delete_cv(self, user_id: uuid.UUID, cv_id: uuid.UUID) -> None:
+        """
+        Delete one of the user's CVs and its file. The most recent of the
+        others takes over when it was the default one.
+        """
+        cv = await self._owned_cv(user_id, cv_id)
+        was_default = cv.is_default
+        await self.cv_repo.delete(cv)
+        if was_default:
+            remaining = await self.cv_repo.list_for_user(user_id)
+            if remaining:
+                await self.cv_repo.set_default(user_id, remaining[0].id)
+        await self.db.commit()
         await self.cv_upload_service.unlink_cv_file(cv)
         logger.info("CV deleted", extra={"cv_id": str(cv_id)})
-        
-        
+
     async def get_user_default_cv(self, user_id: str) -> CV:
         """
         Get the default CV for a user.
         """
         pass
 
-    async def set_default_cv(self, user_id: uuid.UUID, cv_id: uuid.UUID) -> CV:
+    async def set_default_cv(self, user_id: uuid.UUID, cv_id: uuid.UUID) -> None:
         """
         Set a CV as the default for a user.
         """
-        cv = await self.cv_repo.get_by_user_and_id(user_id, cv_id)
-        if cv is None:
-            raise NotFoundError(resource="CV", resource_id=str(cv_id))
-
+        await self._owned_cv(user_id, cv_id)
         await self.cv_repo.set_default(user_id, cv_id)
 
     async def remove_all_user_cvs(self, user_id: uuid.UUID) -> None:

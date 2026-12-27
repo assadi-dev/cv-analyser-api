@@ -55,8 +55,8 @@ class PreferenceService:
         """
         Update the profile for a user.
         """
-        # Convert Pydantic model to dict if needed
-        update_data = inputs.model_dump(exclude_none=True) if hasattr(inputs, "model_dump") else inputs
+        # What is not sent stays; a title sent as null is cleared.
+        update_data = inputs.model_dump(exclude_unset=True) if hasattr(inputs, "model_dump") else inputs
 
         existing_user = await self.user_repo.get_by_id(uuid.UUID(user_id))
         if not existing_user:
