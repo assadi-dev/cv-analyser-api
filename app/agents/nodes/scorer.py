@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.agents.state import AnalyseState
 from app.core.logging import get_logger
-from app.services.provider_service import ProviderService
+from app.services.provider_service import ProviderService, provider_error_code
 
 logger = get_logger(__name__)
 
@@ -111,15 +111,29 @@ async def compute_score_node(state: AnalyseState) -> dict:
     LangGraph node: uses LLM to compute semantic scores.
 
     Calls the configured AI provider to semantically evaluate
-    skill and experience alignment. Falls back to ATS-based scoring
-    if the LLM call fails.
+    skill and experience alignment.
+
+    A service that cannot be used (refused key, unreachable, ...) stops the
+    analysis. One that answers without usable scores, as small models do,
+    falls back to ATS-based scoring.
 
     Args:
         state: Pipeline state with cv/job text, provider, model, api_key.
 
     Returns:
-        State updates: competence score, experience score, global score, SSE event.
+        State updates: competence score, experience score, global score, SSE event —
+        or only the error when the service could not be used.
     """
+    # The messages are built directly rather than through ChatPromptTemplate:
+    # from_messages() treats SystemMessage/HumanMessage instances as literal
+    # messages, so a "{input}" placeholder would be sent to the LLM verbatim
+    # instead of being replaced by the CV. Building them here also avoids
+    # having to brace-escape CV text that may legitimately contain "{".
+    messages = [
+        SystemMessage(content=_build_scorer_system_prompt(state.get("language", "fr"))),
+        HumanMessage(content=_build_scorer_prompt(state["cv_text"], state["job_text"])),
+    ]
+
     try:
         llm = ProviderService.get_llm(
             provider=state["provider"],
@@ -128,22 +142,18 @@ async def compute_score_node(state: AnalyseState) -> dict:
             base_url=state.get("base_url", ""),
         )
 
-        parser = JsonOutputParser(pydantic_object=ScoreResult)
+        answer = await llm.ainvoke(messages)
+    except Exception as exc:
+        cause = provider_error_code(exc)
+        logger.warning(
+            "Scorer LLM call failed — analysis stopped",
+            exc_info=exc,
+            extra={"provider": state.get("provider"), "model": state.get("model"), "cause": cause},
+        )
+        return {"error": cause, "failed_step": "scoring"}
 
-        language = state.get("language", "fr")
-
-        # The messages are built directly rather than through ChatPromptTemplate:
-        # from_messages() treats SystemMessage/HumanMessage instances as literal
-        # messages, so a "{input}" placeholder would be sent to the LLM verbatim
-        # instead of being replaced by the CV. Building them here also avoids
-        # having to brace-escape CV text that may legitimately contain "{".
-        messages = [
-            SystemMessage(content=_build_scorer_system_prompt(language)),
-            HumanMessage(content=_build_scorer_prompt(state["cv_text"], state["job_text"])),
-        ]
-
-        chain = llm | parser
-        response = await chain.ainvoke(messages)
+    try:
+        response = await JsonOutputParser(pydantic_object=ScoreResult).ainvoke(answer)
 
         score_competences = _coerce_score(response.get("score_competences"))
         score_experience = _coerce_score(response.get("score_experience"))
@@ -153,7 +163,7 @@ async def compute_score_node(state: AnalyseState) -> dict:
 
     except Exception as exc:
         logger.warning(
-            "Scorer LLM call failed — using fallback scoring",
+            "Scorer LLM answer unusable — using fallback scoring",
             exc_info=exc,
             extra={"provider": state.get("provider"), "model": state.get("model")},
         )

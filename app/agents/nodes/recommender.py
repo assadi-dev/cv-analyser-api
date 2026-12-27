@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.agents.state import AnalyseState
 from app.core.logging import get_logger
-from app.services.provider_service import ProviderService
+from app.services.provider_service import ProviderService, provider_error_code
 
 logger = get_logger(__name__)
 
@@ -64,54 +64,81 @@ def _build_recommender_prompt(state: AnalyseState) -> str:
     )
 
 
-_FALLBACK_RECOMMENDATIONS: list[dict] = [
-    {
-        "type": "info",
-        "title": "Add missing keywords",
-        "description": "Include the keywords identified as missing to improve your ATS score.",
-        "impact": "high",
-    },
-    {
-        "type": "info",
-        "title": "Quantify your achievements",
-        "description": "Add numbers and metrics to your experience descriptions.",
-        "impact": "medium",
-    },
-]
+_FALLBACK_RECOMMENDATIONS: dict[str, list[dict]] = {
+    "fr": [
+        {
+            "type": "info",
+            "title": "Reprenez les mots de l'offre",
+            "description": "Ajoutez à vos missions les mots absents de votre CV, si vous les avez pratiqués.",
+            "impact": "high",
+        },
+        {
+            "type": "info",
+            "title": "Chiffrez vos réalisations",
+            "description": "Volume traité, fréquence, temps gagné : ajoutez des chiffres à vos expériences.",
+            "impact": "medium",
+        },
+    ],
+    "en": [
+        {
+            "type": "info",
+            "title": "Add missing keywords",
+            "description": "Include the keywords identified as missing, if you have used them.",
+            "impact": "high",
+        },
+        {
+            "type": "info",
+            "title": "Quantify your achievements",
+            "description": "Add numbers and metrics to your experience descriptions.",
+            "impact": "medium",
+        },
+    ],
+}
 
 
 async def generate_recommendations_node(state: AnalyseState) -> dict:
     """
     LangGraph node: generates AI-powered recommendations.
 
+    A service that cannot be used stops the analysis; one that answers without
+    usable recommendations falls back to general advice.
+
     Args:
         state: Full pipeline state with all computed scores and keywords.
 
     Returns:
-        State updates: recommendations list + SSE progress and result events.
+        State updates: recommendations list + SSE progress and result events —
+        or only the error when the service could not be used.
     """
     language = state.get("language", "fr")
 
-    try:
-        parser = JsonOutputParser(pydantic_object=Recommendation)
+    # Built directly rather than through ChatPromptTemplate: from_messages()
+    # keeps SystemMessage/HumanMessage instances literal, so a "{input}"
+    # placeholder would reach the LLM as-is instead of carrying the analysis.
+    messages = [
+        SystemMessage(content=_build_recommender_system_prompt(language)),
+        HumanMessage(content=_build_recommender_prompt(state)),
+    ]
 
+    try:
         llm = ProviderService.get_llm(
             provider=state["provider"],
             model=state["model"],
             api_key=state["api_key"],
             base_url=state.get("base_url", ""),
         )
+        answer = await llm.ainvoke(messages)
+    except Exception as exc:
+        cause = provider_error_code(exc)
+        logger.warning(
+            "Recommender LLM call failed — analysis stopped",
+            exc_info=exc,
+            extra={"provider": state.get("provider"), "model": state.get("model"), "cause": cause},
+        )
+        return {"error": cause, "failed_step": "recommendations"}
 
-        # Built directly rather than through ChatPromptTemplate: from_messages()
-        # keeps SystemMessage/HumanMessage instances literal, so a "{input}"
-        # placeholder would reach the LLM as-is instead of carrying the analysis.
-        messages = [
-            SystemMessage(content=_build_recommender_system_prompt(language)),
-            HumanMessage(content=_build_recommender_prompt(state)),
-        ]
-
-        chain = llm | parser
-        response = await chain.ainvoke(messages)
+    try:
+        response = await JsonOutputParser(pydantic_object=Recommendation).ainvoke(answer)
 
         if not isinstance(response, list) or not response:
             raise ValueError(f"LLM returned no usable recommendations: {response!r}")
@@ -119,10 +146,12 @@ async def generate_recommendations_node(state: AnalyseState) -> dict:
 
     except Exception as exc:
         logger.warning(
-            "Recommender LLM call failed — using fallback recommendations",
+            "Recommender LLM answer unusable — using fallback recommendations",
             exc_info=exc,
         )
-        recommandations = _FALLBACK_RECOMMENDATIONS
+        recommandations = _FALLBACK_RECOMMENDATIONS.get(
+            language, _FALLBACK_RECOMMENDATIONS["en"]
+        )
 
     progress_event = {
         "type": "progress",

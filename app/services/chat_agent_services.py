@@ -172,7 +172,9 @@ class ChatAgentService:
         what lets a missing conversation surface as a real HTTP 404 instead of
         an SSE error frame sent after a 200 has already gone out.
 
-        Returns the conversation and the seq of the message just inserted.
+        Asking again the question whose answer never came resumes it.
+
+        Returns the conversation and the seq of the question.
         """
         repo = ChatConversationRepository(self.db)
 
@@ -191,6 +193,10 @@ class ChatAgentService:
                     resource="ChatConversation",
                     resource_id=str(body.conversation_id),
                 )
+            unanswered = await repo.reopen_question(conversation, body.question)
+            if unanswered is not None:
+                await self.db.commit()
+                return conversation, unanswered.seq
         else:
             preference_repo = PreferenceRepository(self.db)
             preference = await preference_repo.get_by_user_id(user_id)

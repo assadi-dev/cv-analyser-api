@@ -238,6 +238,10 @@ def compute_ats_node(state: AnalyseState) -> dict:
     cv_vocabulary = extract_vocabulary(state["cv_text"])
 
     score, found, missing = compute_ats_score(cv_vocabulary, job_keywords)
+    # The offer's most repeated words first: the cut below must drop the least
+    # important ones, not the end of the alphabet.
+    found.sort(key=job_keywords.index)
+    missing.sort(key=job_keywords.index)
 
     progress_event = {
         "type": "progress",
@@ -247,6 +251,8 @@ def compute_ats_node(state: AnalyseState) -> dict:
             "score_ats": score,
             "keywords_found_count": len(found),
             "keywords_missing_count": len(missing),
+            # Shown while the rest of the analysis runs.
+            "keywords_found": found,
         },
     }
 

@@ -12,6 +12,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from typing import Any
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.graph import analyse_graph
@@ -28,6 +29,22 @@ from app.services.provider_service import ProviderService
 from app.services.token_usage_service import TokenUsageTracker
 
 logger = get_logger(__name__)
+
+# They run without a key, or say themselves that one is needed.
+_KEYLESS_PROVIDERS = ("ollama", "custom")
+
+
+def _provider_error(cause: str, provider: str, step: str | None) -> dict[str, Any]:
+    """The last SSE event of an analysis the AI service stopped."""
+    return {
+        "type": "error",
+        "message": "The AI service could not be used.",
+        "error_code": "AI_PROVIDER_ERROR",
+        # An AIProviderTestError, or "key_missing": for the client to word.
+        "cause": cause,
+        "provider": provider,
+        "step": step,
+    }
 
 
 class AnalyseService:
@@ -48,12 +65,9 @@ class AnalyseService:
 
         Flow:
         1. Resolve CV text (from request or stored file)
-        2. Resolve AI provider config for the user
-        3. Create the Analyse row (so its id exists from the first event)
-        4. Build initial state and run the graph
-        5. Yield SSE events progressively
-        6. Persist the results onto the row
-        7. Yield final "done" event with analyse_id
+        2. Create the Analyse row and run the graph (see _run)
+        3. Persist the results, attach them to the candidature
+        4. Yield final "done" event with analyse_id
 
         Args:
             user_id:      Authenticated user's UUID.
@@ -83,133 +97,23 @@ class AnalyseService:
             if default_cv:
                 cv_text = CVParserService.parse_file(default_cv.file_path)
 
-        cv_text = cv_text or ""
-
-        # ---------------------------------------------------------------
-        # Step 2 — Resolve AI provider config
-        # ---------------------------------------------------------------
-        preference_repo = PreferenceRepository(self.db)
-        preference = await preference_repo.get_by_user_id(user_id)
-
-        api_key = ""
-        if preference.ai_api_key_encrypted:
-            api_key = ProviderService.decrypt_api_key(preference.ai_api_key_encrypted)
-
-        # ---------------------------------------------------------------
-        # Step 3 — Create the analysis row up front
-        # ---------------------------------------------------------------
-        # Created before the pipeline so its id can travel with every SSE
-        # event, and so the graph nodes can reach the row through
-        # state["analyse_id"]. Scores are filled in at step 6.
-        analyse_repo = AnalyseRepository(self.db)
-        analyse = await analyse_repo.create_analyse(
+        async for event in self._run(
             user_id=user_id,
+            cv_text=cv_text or "",
             cv_id=request.cv_id,
             job_description=request.job_description,
-            cv_text=cv_text,
-            ai_provider=preference.ai_provider,
-            ai_model=preference.ai_model,
-        )
-        # The association is carried by the candidature, in that direction only.
-        # It replaces whatever analysis the candidature pointed at before.
-        if candidature is not None:
-            await analyse_repo.attach_to_candidature(analyse, candidature)
-        await self.db.commit()
-
-        # ---------------------------------------------------------------
-        # Step 4 — Build initial graph state
-        # ---------------------------------------------------------------
-        initial_state = {
-            "analyse_id": str(analyse.id),
-            "cv_text": cv_text,
-            "job_text": request.job_description,
-            "provider": preference.ai_provider,
-            "model": preference.ai_model,
-            "api_key": api_key,
-            "base_url": preference.ai_base_url or "",
-            "language": preference.preferred_language,
-            "recommendation_detail": preference.recommendation_detail,
-            "job_keywords": [],
-            "cv_keywords": [],
-            "score_ats": 0,
-            "score_competences": 0,
-            "score_experience": 0,
-            "score_global": 0,
-            "keywords_found": [],
-            "keywords_missing": [],
-            "recommandations": [],
-            "stream_events": [],
-            "error": None,
-        }
-
-        logger.info(
-            "Analysis pipeline started",
-            extra={
-                "user_id": str(user_id),
-                "analyse_id": str(analyse.id),
-                "candidature_id": str(candidature.id) if candidature else None,
-                "provider": preference.ai_provider,
-                "model": preference.ai_model,
-            },
-        )
-
-        # ---------------------------------------------------------------
-        # Step 5 — Run graph and yield events
-        # ---------------------------------------------------------------
-        final_state: dict[str, Any] = {}
-        yielded_event_count = 0
-        # Sums the tokens of every LLM call in the graph (scoring, recommendations).
-        usage = TokenUsageTracker()
-
-        async for step_output in analyse_graph.astream(initial_state, config=usage.config):
-            for node_name, updates in step_output.items():
-                # Each node accumulates all previous events + its own new ones.
-                # Slice from where we left off to yield only the new ones.
-                all_events: list[dict] = updates.get("stream_events", [])
-                for event in all_events[yielded_event_count:]:
-                    yield {**event, "analyse_id": str(analyse.id)}
-                yielded_event_count = len(all_events)
-                final_state.update(updates)
-
-        usage.log(
-            logger,
-            "analysis",
-            provider=preference.ai_provider,
-            model=preference.ai_model,
-            analyse_id=str(analyse.id),
-        )
-
-        # ---------------------------------------------------------------
-        # Step 6 — Persist the results onto the row created at step 3
-        # ---------------------------------------------------------------
-        await analyse_repo.update_results(analyse, final_state=final_state)
-        await self.db.commit()
-
-        logger.info(
-            "Analysis completed and persisted",
-            extra={
-                "analyse_id": str(analyse.id),
-                "score_global": analyse.score_global,
-                "score_ats": analyse.score_ats,
-            },
-        )
-
-        # ---------------------------------------------------------------
-        # Step 7 — Final "done" event
-        # ---------------------------------------------------------------
-        yield {"type": "done", "analyse_id": str(analyse.id)}
+            candidature=candidature,
+        ):
+            yield event
 
     async def run_stream_anonymous(self, *, user_id: uuid.UUID, request: AnalyseRequestTemporary) -> AsyncGenerator[dict[str, Any], None]:
         """
         Executes the LangGraph pipeline and yields SSE events.
 
         Flow:
-        1. Resolve CV text (from request or stored file)
-        2. Resolve AI provider config for the user
-        3. Build initial state and run the graph
-        4. Yield SSE events progressively
-        5. Persist results to database
-        6. Yield final "done" event with analyse_id
+        1. Create the Analyse row and run the graph (see _run)
+        2. Persist the results
+        3. Yield final "done" event with analyse_id
 
         Args:
             user_id:      Authenticated user's UUID.
@@ -218,48 +122,66 @@ class AnalyseService:
         Yields:
             SSE event dicts (progress, result, done, error).
         """
-               # ---------------------------------------------------------------
-        # Step 1 — Resolve CV text
-        # ---------------------------------------------------------------
-        cv_text = request.cv_text
-
-        if not cv_text:
+        if not request.cv_text:
             raise ValueError("CV text is required")
 
-        # ---------------------------------------------------------------
-        # Step 2 — Resolve AI provider config
-        # ---------------------------------------------------------------
-        preference_repo = PreferenceRepository(self.db)
-        preference = await preference_repo.get_by_user_id(user_id)
+        async for event in self._run(
+            user_id=user_id,
+            cv_text=request.cv_text,
+            job_description=request.job_description,
+        ):
+            yield event
 
-        api_key = ""
-        if preference.ai_api_key_encrypted:
-            api_key = ProviderService.decrypt_api_key(preference.ai_api_key_encrypted)
+    async def _run(
+        self,
+        *,
+        user_id: uuid.UUID,
+        cv_text: str,
+        job_description: str,
+        cv_id: uuid.UUID | None = None,
+        candidature: Candidature | None = None,
+    ) -> AsyncGenerator[dict[str, Any], None]:
+        """
+        Runs the pipeline and records its outcome, for both kinds of analysis.
 
-        # ---------------------------------------------------------------
-        # Step 3 — Create the analysis row up front
-        # ---------------------------------------------------------------
-        # Created before the pipeline runs so the id exists from the first SSE
-        # event: the client can attach a chat conversation to it without
-        # waiting for the analysis to finish. Scores are filled in at step 6.
-        # No candidature is attached — this analysis is standalone.
+        When the AI service cannot be used, nothing is kept: the last event is an
+        "error" saying why and at which step, and the candidature stays on the
+        analysis it had.
+        """
+        preference = await PreferenceRepository(self.db).get_by_user_id(user_id)
+        try:
+            api_key = (
+                ProviderService.decrypt_api_key(preference.ai_api_key_encrypted)
+                if preference.ai_api_key_encrypted
+                else ""
+            )
+        except InvalidToken:
+            # Encrypted with a SECRET_KEY that has changed since: useless, like a refused key.
+            yield _provider_error("key_rejected", preference.ai_provider, "scoring")
+            return
+        if not api_key and preference.ai_provider not in _KEYLESS_PROVIDERS:
+            yield _provider_error("key_missing", preference.ai_provider, "scoring")
+            return
+
+        # Created before the pipeline so its id can travel with every SSE event,
+        # and so the graph nodes can reach the row through state["analyse_id"].
+        # Scores are filled in once the graph is done.
         analyse_repo = AnalyseRepository(self.db)
         analyse = await analyse_repo.create_analyse(
             user_id=user_id,
+            cv_id=cv_id,
+            job_description=job_description,
             cv_text=cv_text,
-            job_description=request.job_description,
             ai_provider=preference.ai_provider,
             ai_model=preference.ai_model,
         )
         await self.db.commit()
+        analyse_id = str(analyse.id)
 
-        # ---------------------------------------------------------------
-        # Step 4 — Build initial graph state
-        # ---------------------------------------------------------------
         initial_state = {
-            "analyse_id": str(analyse.id),
+            "analyse_id": analyse_id,
             "cv_text": cv_text,
-            "job_text": request.job_description,
+            "job_text": job_description,
             "provider": preference.ai_provider,
             "model": preference.ai_model,
             "api_key": api_key,
@@ -277,32 +199,33 @@ class AnalyseService:
             "recommandations": [],
             "stream_events": [],
             "error": None,
+            "failed_step": None,
         }
 
         logger.info(
             "Analysis pipeline started",
             extra={
                 "user_id": str(user_id),
-                "analyse_id": str(analyse.id),
+                "analyse_id": analyse_id,
+                "candidature_id": str(candidature.id) if candidature else None,
                 "provider": preference.ai_provider,
                 "model": preference.ai_model,
             },
         )
 
-        # ---------------------------------------------------------------
-        # Step 5 — Run graph and yield events
-        # ---------------------------------------------------------------
         final_state: dict[str, Any] = {}
         yielded_event_count = 0
         # Sums the tokens of every LLM call in the graph (scoring, recommendations).
         usage = TokenUsageTracker()
 
         async for step_output in analyse_graph.astream(initial_state, config=usage.config):
-            for node_name, updates in step_output.items():
+            for updates in step_output.values():
+                # Each node accumulates all previous events + its own new ones.
+                # Slice from where we left off to yield only the new ones.
                 all_events: list[dict] = updates.get("stream_events", [])
                 for event in all_events[yielded_event_count:]:
-                    yield {**event, "analyse_id": str(analyse.id)}
-                yielded_event_count = len(all_events)
+                    yield {**event, "analyse_id": analyse_id}
+                yielded_event_count = max(yielded_event_count, len(all_events))
                 final_state.update(updates)
 
         usage.log(
@@ -310,25 +233,33 @@ class AnalyseService:
             "analysis",
             provider=preference.ai_provider,
             model=preference.ai_model,
-            analyse_id=str(analyse.id),
+            analyse_id=analyse_id,
         )
 
-        # ---------------------------------------------------------------
-        # Step 6 — Persist the results onto the row created at step 3
-        # ---------------------------------------------------------------
+        if final_state.get("error"):
+            # Only the empty row created above: there is no result to keep.
+            await analyse_repo.delete(analyse)
+            await self.db.commit()
+            yield _provider_error(
+                final_state["error"], preference.ai_provider, final_state.get("failed_step")
+            )
+            return
+
         await analyse_repo.update_results(analyse, final_state=final_state)
+        # The association is carried by the candidature, in that direction only.
+        # It replaces the analysis the candidature pointed at, now that there is
+        # one to replace it with.
+        if candidature is not None:
+            await analyse_repo.attach_to_candidature(analyse, candidature)
         await self.db.commit()
 
         logger.info(
             "Analysis completed and persisted",
             extra={
-                "analyse_id": str(analyse.id),
+                "analyse_id": analyse_id,
                 "score_global": analyse.score_global,
                 "score_ats": analyse.score_ats,
             },
         )
 
-        # ---------------------------------------------------------------
-        # Step 7 — Final "done" event
-        # ---------------------------------------------------------------
-        yield {"type": "done", "analyse_id": str(analyse.id)}
+        yield {"type": "done", "analyse_id": analyse_id}

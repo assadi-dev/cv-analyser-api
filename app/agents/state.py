@@ -98,4 +98,10 @@ class AnalyseState(TypedDict):
     # Error tracking
     # -------------------------------------------------------------------------
     error: str | None
-    """Non-None if a node encountered a recoverable error."""
+    """
+    Why the AI service could not be used (an AIProviderTestError), None as long as
+    it answers. The pipeline stops there: scores nobody computed are not a result.
+    """
+
+    failed_step: str | None
+    """Step of the pipeline the service failed at, as named in stream_events."""

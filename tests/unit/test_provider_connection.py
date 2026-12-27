@@ -9,7 +9,7 @@ from app.core.config import settings
 from app.core.endpoint_guard import EndpointRefusedError
 from app.schemas.user import AIProviderUpdate
 from app.services import provider_service
-from app.services.provider_service import ProviderService, _error_code
+from app.services.provider_service import ProviderService, provider_error_code
 
 
 class Llm:
@@ -59,7 +59,7 @@ def caused_by(cause: Exception) -> Exception:
     (ValueError("anything"), "failed"),
 ])
 def test_failures_are_named(error, code):
-    assert _error_code(error) == code
+    assert provider_error_code(error) == code
 
 
 async def test_a_failed_test_is_an_answer_not_an_exception(monkeypatch):

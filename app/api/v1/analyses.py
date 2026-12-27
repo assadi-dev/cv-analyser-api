@@ -40,7 +40,9 @@ router = APIRouter(prefix="/analyses", tags=["Analyses"])
     description=(
         "Starts the LangGraph analysis pipeline and streams events in real time "
         "using Server-Sent Events (SSE). "
-        "Events: progress → result → done (or error on failure)."
+        "Events: progress → result → done (or error on failure). "
+        "An `error` with the code AI_PROVIDER_ERROR also carries `cause`, `provider` "
+        "and `step`: why the AI service could not be used, and where it stopped."
     ),
     response_class=StreamingResponse,
 )

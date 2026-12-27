@@ -60,7 +60,7 @@ def _custom_service_client() -> httpx.AsyncClient | None:
     )
 
 
-def _error_code(exc: BaseException) -> AIProviderTestError:
+def provider_error_code(exc: BaseException) -> AIProviderTestError:
     """
     What a failed call means, whichever SDK raised it.
 
@@ -297,7 +297,7 @@ class ProviderService:
             )
 
         except Exception as exc:
-            code = _error_code(exc)
+            code = provider_error_code(exc)
             logger.warning(
                 "Provider test failed",
                 exc_info=exc,
