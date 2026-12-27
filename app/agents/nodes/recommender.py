@@ -99,6 +99,7 @@ async def generate_recommendations_node(state: AnalyseState) -> dict:
             provider=state["provider"],
             model=state["model"],
             api_key=state["api_key"],
+            base_url=state.get("base_url", ""),
         )
 
         # Built directly rather than through ChatPromptTemplate: from_messages()

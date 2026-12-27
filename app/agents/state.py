@@ -42,6 +42,7 @@ class AnalyseState(TypedDict):
     """AI model name (e.g. 'gpt-4o', 'claude-3-5-sonnet')."""
 
     api_key: str
+    base_url: str
     """Decrypted API key for the provider."""
 
     language: str

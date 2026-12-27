@@ -8,7 +8,7 @@ from pydantic import Field, model_validator
 
 from app.schemas.common import AppBaseModel, IDSchema, TimestampSchema
 
-AIProvider = Literal["openai", "anthropic", "groq", "mistral", "openrouter", "ollama"]
+AIProvider = Literal["openai", "anthropic", "groq", "mistral", "openrouter", "ollama", "custom"]
 Language = Literal["fr", "en"]
 RecommendationDetail = Literal["concise", "detailed"]
 
@@ -66,18 +66,32 @@ class AIProviderUpdate(AppBaseModel):
     ai_api_key: str | None = Field(
         default=None,
         description="Plain-text API key — stored encrypted at rest. "
-                    "Omit for Ollama (no key required).",
+                    "Optional for Ollama and for a custom service.",
     )
     ai_base_url: str | None = Field(
         default=None,
-        description="Local Ollama server URL (e.g. http://localhost:11434)",
+        description="Address of the Ollama server (e.g. http://localhost:11434), or of the "
+                    "OpenAI-compatible API of a custom service. Ignored by the others.",
     )
 
     @model_validator(mode="after")
-    def validate_api_key(self) -> "AIProviderUpdate":
-        if self.ai_provider != "ollama" and not self.ai_api_key:
+    def validate_credentials(self) -> "AIProviderUpdate":
+        if self.ai_provider not in ("ollama", "custom") and not self.ai_api_key:
             raise ValueError(f"ai_api_key is required for provider '{self.ai_provider}'")
+        if self.ai_provider == "custom" and not (self.ai_base_url or "").strip():
+            raise ValueError("ai_base_url is required for a custom service")
         return self
+
+
+AIProviderTestError = Literal[
+    "key_rejected",
+    "model_not_found",
+    "rate_limited",
+    "timeout",
+    "unreachable",
+    "endpoint_refused",
+    "failed",
+]
 
 
 class AIProviderTestResponse(AppBaseModel):
@@ -88,6 +102,9 @@ class AIProviderTestResponse(AppBaseModel):
     model: str
     message: str
     latency_ms: int | None = None
+    error_code: AIProviderTestError | None = Field(
+        default=None, description="What went wrong, for the client to word. None on success."
+    )
 
 
 class AIProviderModelsResponse(AppBaseModel):

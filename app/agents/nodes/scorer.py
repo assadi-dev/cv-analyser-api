@@ -125,6 +125,7 @@ async def compute_score_node(state: AnalyseState) -> dict:
             provider=state["provider"],
             model=state["model"],
             api_key=state["api_key"],
+            base_url=state.get("base_url", ""),
         )
 
         parser = JsonOutputParser(pydantic_object=ScoreResult)

@@ -499,3 +499,45 @@ async def test_ollama_answers_are_cached_per_server():
 
     assert await service.context_window("ollama", "m", base_url="http://a:11434") == 4096
     assert await service.context_window("ollama", "m", base_url="http://b:11434") == 32768
+
+
+# ---------------------------------------------------------------------------
+# Custom service
+# ---------------------------------------------------------------------------
+
+async def test_a_custom_service_lists_the_models_it_announces():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200, json={"data": [{"id": "qwen3-32b"}, {"id": "bge-embed"}]})
+
+    models = await service_replying(handler).list_models("custom", base_url="https://llm.example.com/v1/")
+
+    assert models == ["bge-embed", "qwen3-32b"]
+    assert seen == [("https://llm.example.com/v1/models", None)]
+
+
+async def test_a_custom_service_needs_an_https_address():
+    with pytest.raises(BadRequestError):
+        await service_replying(json_reply({"data": []})).list_models("custom", base_url="http://llm.example.com")
+
+
+@pytest.mark.parametrize("provider", ["custom", "ollama"])
+def test_a_saved_key_never_follows_the_user_to_another_address(provider):
+    saved = preferences(
+        ai_provider=provider,
+        ai_base_url="https://saved.example.com/v1",
+        ai_api_key_encrypted=ProviderService.encrypt_api_key("sk-saved"),
+    )
+
+    def key(url):
+        return ModelCatalogService.resolve_credentials(provider, saved, None, url)[0]
+
+    assert key(None) == "sk-saved"
+    assert key("https://saved.example.com/v1/") == "sk-saved"
+    assert key("https://other.example.com/v1") == ""
+
+
+async def test_the_context_window_of_a_custom_service_is_not_known():
+    assert await service_replying(json_reply({})).context_window("custom", "m", base_url="https://x.test") is None
