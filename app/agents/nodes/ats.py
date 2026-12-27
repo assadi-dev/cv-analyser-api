@@ -5,6 +5,7 @@ Extracts keywords from the job offer and measures how many
 appear in the candidate's CV, producing an ATS score (0-100).
 """
 
+import html
 import re
 import unicodedata
 from collections import Counter
@@ -85,6 +86,16 @@ _TOKEN_RE = re.compile(r"[a-z][a-z0-9+#._-]*")
 # Punctuation that is meaningful inside a token but noise at its edges.
 _EDGE_CHARS = "._-"
 
+# What an offer pasted from a web page or written in Markdown brings along, and
+# that is not wording: pictures, targets of links, addresses, HTML tags.
+_MARKUP_RE = re.compile(
+    r"!\[[^\[\]]*\]\([^()]*\)"  # ![logo](https://...)
+    r"|(?<=\])\([^()]*\)"  # the target of [the job](https://...)
+    r"|\b(?:https?://|www\.)[^\s<>\"]+"
+    r"|</?[a-z][^<>]*>",
+    re.IGNORECASE,
+)
+
 
 def fold_accents(text: str) -> str:
     """
@@ -151,6 +162,21 @@ def token_variants(token: str) -> set[str]:
     return {token, compact} if compact else {token}
 
 
+def strip_markup(text: str) -> str:
+    """
+    Keeps the wording of an offer, without its addresses and tags.
+
+    Otherwise "https" or "utm_source" would count as skills the CV lacks.
+
+    Args:
+        text: An offer, in plain text, Markdown or with bits of HTML.
+
+    Returns:
+        The text a reader would see.
+    """
+    return _MARKUP_RE.sub(" ", html.unescape(text))
+
+
 def extract_keywords(text: str, top_n: int = 40) -> list[str]:
     """
     Extracts the most relevant keywords from a text, ranked by frequency.
@@ -164,7 +190,7 @@ def extract_keywords(text: str, top_n: int = 40) -> list[str]:
     Returns:
         List of keywords sorted by frequency (most common first).
     """
-    counter = Counter(tokenize(text))
+    counter = Counter(tokenize(strip_markup(text)))
     return [word for word, _ in counter.most_common(top_n)]
 
 

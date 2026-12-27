@@ -23,6 +23,19 @@ class TestExtractKeywords:
         assert "les" not in result
         assert "avec" not in result
 
+    def test_reads_the_same_offer_in_plain_text_and_in_markdown(self):
+        plain = "Développeur Python\nNos API avec FastAPI, C++ et Node.js\nVoir l'annonce"
+        markdown = (
+            "# Développeur __Python__\n\n- Nos API avec **FastAPI**, `C++` et _Node.js_\n\n"
+            "Voir [l'annonce](https://jobs.example.org/backend?utm_source=x)\n"
+            "![logo](https://cdn.example.org/logo.png) www.example.org/poste&nbsp;<br/>"
+        )
+        assert extract_keywords(markdown) == extract_keywords(plain)
+
+    def test_keeps_text_between_angle_brackets_and_parentheses(self):
+        result = extract_keywords("Docker (Kubernetes) si latence < 5 ms et débit > 10")
+        assert {"docker", "kubernetes", "latence", "debit"} <= set(result)
+
     def test_removes_stopwords_english(self):
         result = extract_keywords("the developer with the skills")
         assert "the" not in result
