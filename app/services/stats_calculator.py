@@ -28,6 +28,10 @@ POINTS_SHOWN = 12
 TREND_SIZE = 3
 
 
+# How far each status is: going back undoes what came after.
+STAGES = {"to_send": 0, "sent": 1, "interview": 2, "rejected": 3, "accepted": 3}
+
+
 class StatusEvent(Protocol):
     status: str
     occurred_at: datetime
@@ -46,15 +50,17 @@ def read_progress(status: str, events: Sequence[StatusEvent], created_at: dateti
     Reads the history of an application, oldest event first.
 
     The current status has the last word: a card moved to a column by mistake
-    and brought back must not stay counted there. Only what follows the last
-    return to "to_send" counts.
+    and brought back must not stay counted there. Going back to an earlier
+    stage erases the later ones, and "to_send" erases everything.
     """
     if status == "to_send":
         return Progress(sent_at=None, had_interview=False)
 
     run: list[StatusEvent] = []
     for event in events:
-        run = [] if event.status == "to_send" else [*run, event]
+        stage = STAGES.get(event.status, 0)
+        run = [past for past in run if STAGES.get(past.status, 0) <= stage]
+        run = [*run, event] if stage else []
 
     had_interview = status in ("interview", "accepted") or (
         # A refusal says nothing of what came before: the history does.

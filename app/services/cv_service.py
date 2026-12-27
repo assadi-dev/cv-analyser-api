@@ -87,6 +87,19 @@ class CVService:
         await self.db.flush()
         return text
 
+    async def get_file(self, user_id: uuid.UUID, cv_id: uuid.UUID) -> tuple[CV, Path]:
+        """
+        One of the user's CVs, and its file.
+
+        Raises:
+            NotFoundError: The CV is not the user's, or its file is gone.
+        """
+        cv = await self.cv_repo.get_by_user_and_id(user_id, cv_id)
+        path = Path(CVFactory.get_absolute_cv_path(cv)) if cv else None
+        if cv is None or path is None or not path.is_file():
+            raise NotFoundError(resource="CV", resource_id=str(cv_id))
+        return cv, path
+
     async def create_cv(self, user_id: str, input: CVUploadResult) -> CV:
         """
         Create a new CV for a user.

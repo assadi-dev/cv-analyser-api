@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -30,6 +31,14 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/cvs", tags=["CVs"])
 cv_upload_service = CVUploadService()
 
+# From the extension, checked at upload. The stored `mime_type` is what the
+# browser declared: served as is, a "PDF" could come back as a web page.
+MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain; charset=utf-8",
+}
+
 
 
 @router.get(
@@ -44,6 +53,27 @@ async def list_cvs(
     repo = CVRepository(db)
     cvs = await repo.list_for_user(uuid.UUID(user_id))
     return [CVResponse.model_validate(cv) for cv in cvs]
+
+
+@router.get(
+    "/{cv_id}/file",
+    response_class=FileResponse,
+    summary="Read the file of a CV",
+)
+async def read_cv_file(
+    cv_id: uuid.UUID,
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> FileResponse:
+    """A PDF opens in the page; anything else is offered as a download."""
+    cv, path = await CVService(db).get_file(uuid.UUID(user_id), cv_id)
+    return FileResponse(
+        path,
+        media_type=MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"),
+        filename=cv.name,
+        content_disposition_type="inline" if path.suffix.lower() == ".pdf" else "attachment",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+    )
 
 
 @router.post(

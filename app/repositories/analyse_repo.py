@@ -4,7 +4,7 @@ import copy
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analyse import Analyse
@@ -12,6 +12,12 @@ from app.repositories.base import BaseRepository
 
 if TYPE_CHECKING:
     from app.models.candidature import Candidature
+
+# An analysis is inserted before it runs, with every score at 0: one that was
+# interrupted stays that way, and is not a result.
+IS_COMPLETE = func.greatest(
+    Analyse.score_global, Analyse.score_ats, Analyse.score_competences, Analyse.score_experience
+) > 0
 
 
 class AnalyseRepository(BaseRepository[Analyse]):

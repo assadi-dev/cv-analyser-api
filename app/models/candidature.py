@@ -57,12 +57,12 @@ class Candidature(BaseModel):
     company_region: Mapped[str | None] = mapped_column(String(100), nullable=True)
     company_country: Mapped[str | None] = mapped_column(String(100), nullable=True)
     job_title: Mapped[str] = mapped_column(String(255), nullable=False)
-    contract_type: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="CDI",
+    contract_type: Mapped[str | None] = mapped_column(
+        String(50), nullable=True,
         comment="CDI | CDD | Freelance | Stage | Alternance"
     )
-    work_mode: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="hybrid",
+    work_mode: Mapped[str | None] = mapped_column(
+        String(50), nullable=True,
         comment="remote | hybrid | on-site"
     )
 

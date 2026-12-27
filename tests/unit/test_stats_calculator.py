@@ -57,6 +57,21 @@ class TestProgress:
         back = events(("sent", at(12, 1)), ("interview", at(12, 5)), ("sent", at(12, 5, 13)))
         assert not read_progress("sent", back, at(12, 1)).had_interview
 
+    def test_an_interview_undone_does_not_come_back_with_the_refusal(self):
+        undone = events(
+            ("sent", at(12, 1)), ("interview", at(12, 5)), ("sent", at(12, 5, 13)), ("rejected", at(12, 9))
+        )
+        progress = read_progress("rejected", undone, at(12, 1))
+        assert not progress.had_interview
+        assert progress.sent_at == at(12, 1)
+
+    def test_an_answer_undone_keeps_the_interview(self):
+        undone = events(
+            ("sent", at(12, 1)), ("interview", at(12, 5)), ("accepted", at(12, 8)), ("interview", at(12, 8, 13)),
+            ("rejected", at(12, 9)),
+        )
+        assert read_progress("rejected", undone, at(12, 1)).had_interview
+
     def test_only_the_last_sending_counts(self):
         again = events(("sent", at(12, 1)), ("to_send", at(12, 2)), ("sent", at(12, 9)))
         assert read_progress("sent", again, at(12, 1)).sent_at == at(12, 9)

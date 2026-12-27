@@ -11,17 +11,19 @@ from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.repositories.contact_repo import ContactRepository
 from app.repositories.cv_repo import CVRepository
 from app.repositories.kanban_repo import KanbanRepository
+from app.repositories.stats_repo import StatsRepository
 from app.schemas.candidature import (
+    BoardCard,
     CandidatureCreate,
     CandidatureMove,
     CandidatureMoveResponse,
     CandidatureResponse,
     CandidatureStatus,
-    CandidatureSummary,
     KanbanBoardResponse,
 )
 from typing import get_args
 from app.core.logging import get_logger
+from app.services.stats_calculator import read_progress
 from app.factory.candidature_factory import CandidatureFactory
 import uuid
 logger = get_logger(__name__)
@@ -32,6 +34,8 @@ logger = get_logger(__name__)
 CLEARABLE_FIELDS = frozenset(
     {
         "company_city",
+        "contract_type",
+        "work_mode",
         "source_platform",
         "source_name",
         "source_url",
@@ -157,16 +161,25 @@ class CandidatureService:
         would make one disappear as its last card leaves, leaving nowhere to
         drop a card back into.
         """
-        columns: dict[str, list[CandidatureSummary]] = {
+        columns: dict[str, list[BoardCard]] = {
             status: [] for status in get_args(CandidatureStatus)
         }
 
-        for candidature, board_status in await self.candidature_repo.list_board_for_user(user_id):
+        history: dict[uuid.UUID, list] = {}
+        for event in await StatsRepository(self.db).list_status_events(user_id):
+            history.setdefault(event.candidature_id, []).append(event)
+
+        for candidature, board_status, score in await self.candidature_repo.list_board_for_user(user_id):
+            # The same reading as the dashboard: both must give the same date.
+            progress = read_progress(
+                candidature.status, history.get(candidature.id, []), candidature.created_at
+            )
+            card = BoardCard.model_validate(candidature).model_copy(
+                update={"score": score, "sent_at": progress.sent_at}
+            )
             # A status outside the known set would otherwise be silently
             # dropped; give it a column rather than losing the card.
-            columns.setdefault(board_status, []).append(
-                CandidatureSummary.model_validate(candidature)
-            )
+            columns.setdefault(board_status, []).append(card)
 
         return KanbanBoardResponse(columns=columns)
 
