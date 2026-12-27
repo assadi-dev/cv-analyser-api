@@ -8,7 +8,7 @@ from app.core.preferences import PreferencesDefaultConfigs
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, false
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -47,6 +47,10 @@ class Preference(BaseModel):
         Text,
         nullable=True,
         comment="User's AI provider base URL",
+    )
+    ai_configured: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false(),
+        comment="The user chose an AI service; false while the default one was never confirmed",
     )
     # -------------------------------------------------------------------------
     # Analysis preferences

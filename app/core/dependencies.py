@@ -4,10 +4,12 @@ FastAPI dependency injection helpers.
 Reusable dependencies for authentication, pagination, and common patterns.
 """
 
-from fastapi import Depends
+from zoneinfo import ZoneInfo
+
+from fastapi import Depends, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.exceptions import UnauthorizedError
+from app.core.exceptions import UnauthorizedError, ValidationError
 from app.core.security import decode_api_token
 
 # ---------------------------------------------------------------------------
@@ -37,6 +39,21 @@ async def get_current_user_id(
         raise UnauthorizedError(detail="Authorization header is missing")
 
     return decode_api_token(credentials.credentials)
+
+
+# ---------------------------------------------------------------------------
+# Time zone
+# ---------------------------------------------------------------------------
+
+def get_user_zone(
+    timezone: str = Query(default="Europe/Paris", max_length=64, description="IANA name, e.g. Europe/Paris"),
+) -> ZoneInfo:
+    """The user's time zone: it decides when their weeks and months start."""
+    try:
+        return ZoneInfo(timezone)
+    # An unknown name, or one that is not a name at all (a path, a folder).
+    except (KeyError, ValueError, OSError):
+        raise ValidationError(detail="Unknown time zone") from None
 
 
 # ---------------------------------------------------------------------------

@@ -94,6 +94,7 @@ class PreferenceService:
         user.preferences.ai_model = inputs.ai_model
         user.preferences.ai_base_url = inputs.ai_base_url
         user.preferences.ai_api_key_encrypted = inputs.ai_api_key
+        user.preferences.ai_configured = True
 
         await self.db.commit()
         await self.db.refresh(user)

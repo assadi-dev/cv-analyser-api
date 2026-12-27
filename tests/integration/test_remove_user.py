@@ -3,7 +3,7 @@ Integration tests for account removal.
 
 Removing an account has to leave nothing of the user behind: every row they
 own, every file they uploaded — and nothing of anybody else's touched. The
-rows live in nine tables spread over three levels (user -> candidature ->
+rows live in eleven tables spread over three levels (user -> candidature ->
 contact, user -> conversation -> message, ...), and the files in a folder the
 database knows nothing about, so a regression here is silent: the request
 still answers 200 while personal data stays in the database or on disk.
@@ -26,9 +26,11 @@ from app.models import (
     CV,
     Analyse,
     Candidature,
+    CandidatureStatusEvent,
     ChatConversation,
     ChatMessage,
     Contact,
+    Goal,
     Kanban,
     Preference,
     User,
@@ -53,6 +55,7 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
     shape that makes deletion order matter.
     """
     session.add(Preference(user_id=user.id))
+    session.add(Goal(user_id=user.id, applications_target=4, period="week", score_target=80))
 
     cv_folder = upload_root / str(user.id) / settings.cv_dir
     cv_folder.mkdir(parents=True)
@@ -111,6 +114,11 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
             )
         )
         session.add(
+            CandidatureStatusEvent(
+                candidature_id=candidature.id, user_id=user.id, status=status
+            )
+        )
+        session.add(
             Contact(
                 candidature_id=candidature.id,
                 name="Recruteuse",
@@ -150,6 +158,10 @@ async def rows_of(session, user_id: uuid.UUID) -> dict[str, int]:
             session, Contact, Contact.candidature_id.in_(owned_candidatures)
         ),
         "kanban": await count(session, Kanban, Kanban.user_id == user_id),
+        "candidature_status_events": await count(
+            session, CandidatureStatusEvent, CandidatureStatusEvent.user_id == user_id
+        ),
+        "goals": await count(session, Goal, Goal.user_id == user_id),
     }
 
 
@@ -179,6 +191,8 @@ class TestRemoveUser:
             "candidatures": 0,
             "contacts": 0,
             "kanban": 0,
+            "candidature_status_events": 0,
+            "goals": 0,
         }
 
     async def test_removes_the_uploaded_files(
@@ -278,5 +292,7 @@ def test_every_table_is_covered():
         "candidatures",
         "contacts",
         "kanban",
+        "candidature_status_events",
+        "goals",
     }
     assert set(Base.metadata.tables) == covered
