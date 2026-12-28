@@ -1,4 +1,4 @@
-# Job Optimizer API
+# MatchCV API
 
 AI-powered personal job application tracker — FastAPI backend.
 

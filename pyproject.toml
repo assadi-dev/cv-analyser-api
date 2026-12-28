@@ -3,9 +3,9 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "job-optimizer-api"
+name = "matchcv-api"
 version = "0.1.0"
-description = "Job Optimizer - AI-powered job application tracker API"
+description = "MatchCV - AI-powered job application tracker API"
 readme = "README.md"
 requires-python = ">=3.12"
 

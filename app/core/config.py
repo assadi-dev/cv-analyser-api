@@ -8,6 +8,8 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.identity import APP_NAME
+
 
 class Settings(BaseSettings):
     """Central application settings — loaded from .env file."""
@@ -22,13 +24,17 @@ class Settings(BaseSettings):
     # -------------------------------------------------------------------------
     # Application
     # -------------------------------------------------------------------------
-    app_name: str = Field(default="Job Optimizer API", description="Application display name")
     app_version: str = Field(default="0.1.0", description="Semantic version")
     debug: bool = Field(default=False, description="Enable debug mode")
     environment: Literal["development", "staging", "production"] = Field(
         default="development",
         description="Deployment environment",
     )
+
+    @property
+    def app_name(self) -> str:
+        """Not a setting: it comes with the code, like the version."""
+        return APP_NAME
 
     # -------------------------------------------------------------------------
     # Database

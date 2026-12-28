@@ -1,5 +1,5 @@
 """
-Job Optimizer API — FastAPI application entry point.
+MatchCV API — FastAPI application entry point.
 
 Configures the app, registers routers, exception handlers,
 and lifecycle events (startup / shutdown).
@@ -30,7 +30,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Handles application startup and shutdown events."""
     # Startup
     logger.info(
-        "Starting Job Optimizer API",
+        f"Starting {settings.app_name}",
         extra={"version": settings.app_version, "environment": settings.environment},
     )
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
@@ -40,7 +40,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     yield
 
     # Shutdown
-    logger.info("Shutting down Job Optimizer API")
+    logger.info(f"Shutting down {settings.app_name}")
     await disconnect_db()
 
 
