@@ -112,7 +112,8 @@ class Settings(BaseSettings):
     # File storage
     # -------------------------------------------------------------------------
     upload_dir: str = Field(default="uploads")
-    max_cv_size_mb: int = Field(default=10, ge=1, le=50)
+    # The application announces this same limit (MAX_CV_SIZE_MB in src/lib/cv-file.ts).
+    max_cv_size_mb: int = Field(default=5, ge=1, le=50)
     cv_dir: str = Field(default="cv")
 
     # -------------------------------------------------------------------------
