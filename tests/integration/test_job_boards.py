@@ -13,6 +13,7 @@ from app.repositories.job_board_repo import JobBoardRepository
 from app.schemas.candidature import CandidatureCreate, CandidatureUpdate
 from app.schemas.job_board import JobBoardCreate, JobBoardUpdate
 from app.services.candidature_services import CandidatureService
+from app.services.favorite_job_board_service import FavoriteJobBoardService
 from app.services.job_board_service import JobBoardService
 
 
@@ -20,24 +21,49 @@ def offer(**fields) -> CandidatureCreate:
     return CandidatureCreate(company_name="Acme", job_title="dev", job_description="Offre", **fields)
 
 
+async def names_in_list(db_session, user_id) -> list[str]:
+    boards, _ = await JobBoardService(db_session).search(user_id, text="", sort="name", offset=0, limit=100)
+    return [board.name for board in boards]
+
+
 async def test_a_new_list_holds_the_defaults(db_session, test_user):
     JobBoardRepository(db_session).add_defaults(test_user.id)
     await db_session.flush()
 
-    names = [board.name for board in await JobBoardService(db_session).list_for_user(test_user.id)]
-    assert sorted(names) == sorted(DEFAULT_JOB_BOARDS)
+    assert sorted(await names_in_list(db_session, test_user.id)) == sorted(DEFAULT_JOB_BOARDS)
+    assert await FavoriteJobBoardService(db_session).list_for_user(test_user.id) == []
 
 
-async def test_add_change_and_favorites_first(db_session, test_user):
+async def test_add_and_change(db_session, test_user):
     service = JobBoardService(db_session)
-    await service.create(test_user.id, JobBoardCreate(name="Apec"))
     board = await service.create(test_user.id, JobBoardCreate(name="  Zety  ", description="CV", logo=""))
-    assert (board.name, board.description, board.logo) == ("Zety", "CV", None)
+    assert (board.name, board.description, board.logo, board.is_favorite) == ("Zety", "CV", None, False)
 
-    await service.update(test_user.id, board.id, JobBoardUpdate(is_favorite=True, description=None))
+    changed = await service.update(test_user.id, board.id, JobBoardUpdate(name=None, description=None))
+    assert (changed.name, changed.description) == ("Zety", None)
 
-    listed = await service.list_for_user(test_user.id)
-    assert [(b.name, b.is_favorite, b.description) for b in listed] == [("Zety", True, None), ("Apec", False, None)]
+
+async def test_only_the_favorites_are_listed(db_session, test_user):
+    boards = JobBoardService(db_session)
+    favorites = FavoriteJobBoardService(db_session)
+    zety = await boards.create(test_user.id, JobBoardCreate(name="Zety"))
+    apec = await boards.create(test_user.id, JobBoardCreate(name="apec"))
+    await boards.create(test_user.id, JobBoardCreate(name="Indeed"))
+
+    assert (await favorites.add(test_user.id, zety.id)).is_favorite is True
+    await favorites.add(test_user.id, zety.id)  # Twice is once.
+    await favorites.add(test_user.id, apec.id)
+    assert [(b.name, b.is_favorite) for b in await favorites.list_for_user(test_user.id)] == [
+        ("apec", True),
+        ("Zety", True),
+    ]
+
+    assert (await favorites.remove(test_user.id, apec.id)).is_favorite is False
+    assert [b.name for b in await favorites.list_for_user(test_user.id)] == ["Zety"]
+    assert len(await names_in_list(db_session, test_user.id)) == 3
+
+    await boards.delete(test_user.id, zety.id)
+    assert await favorites.list_for_user(test_user.id) == []
 
 
 async def test_two_boards_cannot_share_a_name(db_session, test_user):
@@ -62,7 +88,11 @@ async def test_nobody_reaches_the_board_of_another(db_session, test_user, other_
     candidatures = CandidatureService(db_session)
     mine = await candidatures.create_candidature(offer(), test_user.id)
 
-    assert await service.list_for_user(test_user.id) == []
+    assert await names_in_list(db_session, test_user.id) == []
+    with pytest.raises(NotFoundError):
+        await FavoriteJobBoardService(db_session).add(test_user.id, theirs.id)
+    with pytest.raises(NotFoundError):
+        await FavoriteJobBoardService(db_session).remove(test_user.id, theirs.id)
     with pytest.raises(NotFoundError):
         await service.update(test_user.id, theirs.id, JobBoardUpdate(name="Mien"))
     with pytest.raises(NotFoundError):

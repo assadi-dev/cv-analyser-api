@@ -32,6 +32,7 @@ from app.models import (
     ChatConversation,
     ChatMessage,
     Contact,
+    FavoriteJobBoard,
     Goal,
     JobBoard,
     Kanban,
@@ -70,6 +71,7 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
     board = JobBoard(user_id=user.id, name="Apec")
     session.add(board)
     await session.flush()
+    session.add(FavoriteJobBoard(user_id=user.id, job_board_id=board.id))
 
     cv_folder = upload_root / str(user.id) / settings.cv_dir
     cv_folder.mkdir(parents=True)
@@ -179,6 +181,9 @@ async def rows_of(session, user_id: uuid.UUID) -> dict[str, int]:
         "goals": await count(session, Goal, Goal.user_id == user_id),
         "auth_sessions": await count(session, AuthSession, AuthSession.user_id == user_id),
         "job_boards": await count(session, JobBoard, JobBoard.user_id == user_id),
+        "favorite_job_boards": await count(
+            session, FavoriteJobBoard, FavoriteJobBoard.user_id == user_id
+        ),
     }
 
 
@@ -212,6 +217,7 @@ class TestRemoveUser:
             "goals": 0,
             "auth_sessions": 0,
             "job_boards": 0,
+            "favorite_job_boards": 0,
         }
 
     async def test_removes_the_uploaded_files(
@@ -315,5 +321,6 @@ def test_every_table_is_covered():
         "goals",
         "auth_sessions",
         "job_boards",
+        "favorite_job_boards",
     }
     assert set(Base.metadata.tables) == covered

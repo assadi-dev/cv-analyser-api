@@ -16,9 +16,6 @@ class JobBoardService:
         self.db = db
         self.repo = JobBoardRepository(db)
 
-    async def list_for_user(self, user_id: uuid.UUID) -> list[JobBoard]:
-        return await self.repo.list_for_user(user_id)
-
     async def search(
         self, user_id: uuid.UUID, *, text: str, sort: JobBoardSort, offset: int, limit: int
     ) -> tuple[list[JobBoard], int]:
@@ -30,10 +27,9 @@ class JobBoardService:
     async def update(self, user_id: uuid.UUID, job_board_id: uuid.UUID, inputs: JobBoardUpdate) -> JobBoard:
         board = await self._get(user_id, job_board_id)
         changes = inputs.model_dump(exclude_unset=True)
-        for field in ("name", "is_favorite"):
-            # Required columns: a null there means nothing.
-            if changes.get(field) is None:
-                changes.pop(field, None)
+        # A required column: a null there means nothing.
+        if changes.get("name") is None:
+            changes.pop("name", None)
         try:
             async with self.db.begin_nested():
                 for field, value in changes.items():

@@ -9,16 +9,21 @@ from app.core.database import get_db
 from app.core.dependencies import get_current_user_id
 from app.schemas.common import DeleteResponse, PaginatedResponse
 from app.schemas.job_board import JobBoardCreate, JobBoardResponse, JobBoardSort, JobBoardUpdate
+from app.services.favorite_job_board_service import FavoriteJobBoardService
 from app.services.job_board_service import JobBoardService
 
 router = APIRouter(prefix="/job-boards", tags=["Job boards"])
 
 
-@router.get("", response_model=list[JobBoardResponse], summary="List user's job boards")
-async def list_job_boards(
+@router.get(
+    "/favorites",
+    response_model=list[JobBoardResponse],
+    summary="List user's favorite job boards",
+)
+async def list_favorite_job_boards(
     user_id: str = Depends(get_current_user_id), db: AsyncSession = Depends(get_db)
 ) -> list[JobBoardResponse]:
-    boards = await JobBoardService(db).list_for_user(uuid.UUID(user_id))
+    boards = await FavoriteJobBoardService(db).list_for_user(uuid.UUID(user_id))
     return [JobBoardResponse.model_validate(board) for board in boards]
 
 
@@ -75,3 +80,31 @@ async def delete_job_board(
 ) -> DeleteResponse:
     await JobBoardService(db).delete(uuid.UUID(user_id), job_board_id)
     return DeleteResponse(id=job_board_id)
+
+
+@router.put(
+    "/{job_board_id}/favorite",
+    response_model=JobBoardResponse,
+    summary="Add a job board to the favorites",
+)
+async def add_favorite_job_board(
+    job_board_id: uuid.UUID,
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> JobBoardResponse:
+    board = await FavoriteJobBoardService(db).add(uuid.UUID(user_id), job_board_id)
+    return JobBoardResponse.model_validate(board)
+
+
+@router.delete(
+    "/{job_board_id}/favorite",
+    response_model=JobBoardResponse,
+    summary="Remove a job board from the favorites",
+)
+async def remove_favorite_job_board(
+    job_board_id: uuid.UUID,
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> JobBoardResponse:
+    board = await FavoriteJobBoardService(db).remove(uuid.UUID(user_id), job_board_id)
+    return JobBoardResponse.model_validate(board)

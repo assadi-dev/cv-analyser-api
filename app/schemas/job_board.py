@@ -32,14 +32,12 @@ class _Optionals(AppBaseModel):
 
 class JobBoardCreate(_Optionals):
     name: Name
-    is_favorite: bool = False
 
 
 class JobBoardUpdate(_Optionals):
     """Partial: an absent field is left alone, a null one clears description or logo."""
 
     name: Name | None = None
-    is_favorite: bool | None = None
 
 
 class JobBoardResponse(IDSchema, TimestampSchema):

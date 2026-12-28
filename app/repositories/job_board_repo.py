@@ -14,15 +14,6 @@ class JobBoardRepository(BaseRepository[JobBoard]):
     def __init__(self, db: AsyncSession) -> None:
         super().__init__(JobBoard, db)
 
-    async def list_for_user(self, user_id: uuid.UUID) -> list[JobBoard]:
-        """Favorites first, then by name."""
-        result = await self.db.execute(
-            select(JobBoard)
-            .where(JobBoard.user_id == user_id)
-            .order_by(JobBoard.is_favorite.desc(), func.lower(JobBoard.name))
-        )
-        return list(result.scalars().all())
-
     async def search(
         self, user_id: uuid.UUID, *, text: str, sort: str, offset: int, limit: int
     ) -> tuple[list[JobBoard], int]:
