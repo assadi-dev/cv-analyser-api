@@ -10,6 +10,7 @@ from app.models.analyse import Analyse
 from app.models.candidature import Candidature
 from app.models.candidature_status_event import CandidatureStatusEvent
 from app.models.cv import CV
+from app.models.job_board import JobBoard
 from app.models.preference import Preference
 from app.models.user import User
 from app.repositories.analyse_repo import IS_COMPLETE
@@ -26,9 +27,11 @@ class StatsRepository:
                 Candidature.created_at,
                 Candidature.company_city,
                 Candidature.company_region,
-                Candidature.source_platform,
+                JobBoard.name.label("job_board"),
                 Candidature.contract_type,
-            ).where(Candidature.user_id == user_id)
+            )
+            .outerjoin(JobBoard, JobBoard.id == Candidature.job_board_id)
+            .where(Candidature.user_id == user_id)
         )
         return result.all()
 

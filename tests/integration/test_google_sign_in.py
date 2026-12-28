@@ -15,7 +15,8 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import delete, func, select, update
 
 from app.core.config import settings
-from app.models import AuthSession, Preference, User
+from app.core.job_boards import DEFAULT_JOB_BOARDS
+from app.models import AuthSession, JobBoard, Preference, User
 from app.services import google_service
 from tests.integration.test_accounts import (  # noqa: F401
     _no_attempt_yet,
@@ -108,6 +109,8 @@ class TestFirstTime:
         )
         user = await user_of(db_session, gmail)
         assert (user.auth_provider, user.email_verified, user.password) == ("google", True, None)
+        boards = select(func.count(JobBoard.id)).where(JobBoard.user_id == user.id)
+        assert (await db_session.execute(boards)).scalar_one() == len(DEFAULT_JOB_BOARDS)
         preferences = select(func.count(Preference.id)).where(Preference.user_id == user.id)
         assert (await db_session.execute(preferences)).scalar_one() == 1
 

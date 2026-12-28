@@ -25,7 +25,7 @@ def events(*steps: tuple[str, datetime]) -> list[Row]:
 def application(status="sent", sent=None, **fields) -> tuple[Row, list[Row]]:
     row = Row(
         id=uuid.uuid4(), status=status, created_at=sent or at(12, 1), company_city=None,
-        company_region=None, source_platform=None, contract_type="CDI",
+        company_region=None, job_board=None, contract_type="CDI",
     )
     vars(row).update(fields)
     history = [Row(candidature_id=row.id, status="sent", occurred_at=sent)] if sent else []

@@ -3,7 +3,7 @@ Integration tests for account removal.
 
 Removing an account has to leave nothing of the user behind: every row they
 own, every file they uploaded — and nothing of anybody else's touched. The
-rows live in eleven tables spread over three levels (user -> candidature ->
+rows live in thirteen tables spread over three levels (user -> candidature ->
 contact, user -> conversation -> message, ...), and the files in a folder the
 database knows nothing about, so a regression here is silent: the request
 still answers 200 while personal data stays in the database or on disk.
@@ -33,6 +33,7 @@ from app.models import (
     ChatMessage,
     Contact,
     Goal,
+    JobBoard,
     Kanban,
     Preference,
     User,
@@ -65,6 +66,10 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
             expires_at=datetime.now(UTC) + timedelta(days=30),
         )
     )
+
+    board = JobBoard(user_id=user.id, name="Apec")
+    session.add(board)
+    await session.flush()
 
     cv_folder = upload_root / str(user.id) / settings.cv_dir
     cv_folder.mkdir(parents=True)
@@ -109,6 +114,7 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
             cv_id=cvs[0].id,
             analyse_id=analyse.id if position == 0 else None,
             company_name=f"Acme {position}",
+            job_board_id=board.id,
             job_title="dev",
             status=status,
         )
@@ -172,6 +178,7 @@ async def rows_of(session, user_id: uuid.UUID) -> dict[str, int]:
         ),
         "goals": await count(session, Goal, Goal.user_id == user_id),
         "auth_sessions": await count(session, AuthSession, AuthSession.user_id == user_id),
+        "job_boards": await count(session, JobBoard, JobBoard.user_id == user_id),
     }
 
 
@@ -204,6 +211,7 @@ class TestRemoveUser:
             "candidature_status_events": 0,
             "goals": 0,
             "auth_sessions": 0,
+            "job_boards": 0,
         }
 
     async def test_removes_the_uploaded_files(
@@ -306,5 +314,6 @@ def test_every_table_is_covered():
         "candidature_status_events",
         "goals",
         "auth_sessions",
+        "job_boards",
     }
     assert set(Base.metadata.tables) == covered

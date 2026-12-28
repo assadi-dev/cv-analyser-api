@@ -10,6 +10,7 @@ from app.repositories.candidature_repo import CandidatureRepository
 from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.repositories.contact_repo import ContactRepository
 from app.repositories.cv_repo import CVRepository
+from app.repositories.job_board_repo import JobBoardRepository
 from app.repositories.kanban_repo import KanbanRepository
 from app.repositories.stats_repo import StatsRepository
 from app.schemas.candidature import (
@@ -36,7 +37,7 @@ CLEARABLE_FIELDS = frozenset(
         "company_city",
         "contract_type",
         "work_mode",
-        "source_platform",
+        "job_board_id",
         "source_name",
         "source_url",
         "cv_id",
@@ -62,6 +63,7 @@ class CandidatureService:
         self.candidature_repo = CandidatureRepository(db)
         self.contact_repo = ContactRepository(db)
         self.cv_repo = CVRepository(db)
+        self.job_board_repo = JobBoardRepository(db)
         self.analyse_repo = AnalyseRepository(db)
         self.conversation_repo = ChatConversationRepository(db)
         self.kanban_repo = KanbanRepository(db)
@@ -84,6 +86,13 @@ class CandidatureService:
             return
         if await self.cv_repo.get_by_user_and_id(user_id, cv_id) is None:
             raise NotFoundError(resource="CV", resource_id=str(cv_id))
+
+    async def _assert_job_board_owned(self, user_id: uuid.UUID, job_board_id: uuid.UUID | None) -> None:
+        """Same reasoning as `_assert_cv_owned`."""
+        if job_board_id is None:
+            return
+        if await self.job_board_repo.get_by_user_and_id(user_id, job_board_id) is None:
+            raise NotFoundError(resource="JobBoard", resource_id=str(job_board_id))
 
     async def _copy_analyse_for(
         self, user_id: uuid.UUID, analyse_id: uuid.UUID | None
@@ -119,6 +128,7 @@ class CandidatureService:
 
     async def create_candidature(self, inputs: CandidatureCreate, user_id: uuid.UUID) -> CandidatureResponse:
         await self._assert_cv_owned(user_id, inputs.cv_id)
+        await self._assert_job_board_owned(user_id, inputs.job_board_id)
         analyse = await self._copy_analyse_for(user_id, inputs.analyse_id)
         candidature = CandidatureFactory.candidature_create_to_model(inputs, user_id)
         if analyse is not None:
@@ -199,6 +209,7 @@ class CandidatureService:
         # set as a column. Left out of `changes` so they never reach setattr.
         changes.pop("contacts", None)
         await self._assert_cv_owned(user_id, changes.get("cv_id"))
+        await self._assert_job_board_owned(user_id, changes.get("job_board_id"))
         previous_status = candidature.status
         updated = await self.candidature_repo.apply_changes(candidature, changes)
         if inputs.contacts is not None:

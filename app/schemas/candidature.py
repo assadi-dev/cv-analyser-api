@@ -53,7 +53,7 @@ class CandidatureCreate(AppBaseModel):
     work_mode: WorkMode | None = None
 
     # Source
-    source_platform: str | None = Field(default=None, max_length=100)
+    job_board_id: uuid.UUID | None = Field(default=None, description="One of the caller's job boards")
     source_name: str | None = Field(default=None, max_length=255)
     source_url: str | None = Field(default=None)
 
@@ -99,7 +99,7 @@ class CandidatureUpdate(AppBaseModel):
     job_title: str | None = Field(default=None, max_length=255)
     contract_type: ContractType | None = None
     work_mode: WorkMode | None = None
-    source_platform: str | None = Field(default=None, max_length=100)
+    job_board_id: uuid.UUID | None = Field(default=None, description="One of the caller's job boards")
     source_name: str | None = Field(default=None, max_length=255)
     source_url: str | None = None
     cv_id: uuid.UUID | None = None
@@ -163,6 +163,14 @@ class CandidatureMoveResponse(AppBaseModel):
     status: str
     position: int
 
+class JobBoardRef(AppBaseModel):
+    """The job board of a candidature, as much as a screen shows of it."""
+
+    id: uuid.UUID
+    name: str
+    logo: str | None
+
+
 class CandidatureResponse(IDSchema, TimestampSchema):
     """Full candidature response with nested contacts."""
 
@@ -176,7 +184,8 @@ class CandidatureResponse(IDSchema, TimestampSchema):
     job_title: str
     contract_type: str | None
     work_mode: str | None
-    source_platform: str | None
+    job_board_id: uuid.UUID | None
+    job_board: JobBoardRef | None = None
     source_name: str | None
     source_url: str | None
     status: str
@@ -207,7 +216,8 @@ class CandidatureSummary(IDSchema, TimestampSchema):
     status: str
     contract_type: str | None
     work_mode: str | None
-    source_platform: str | None
+    job_board_id: uuid.UUID | None
+    job_board: JobBoardRef | None = None
     source_name: str | None
     source_url: str | None
     company_city: str | None

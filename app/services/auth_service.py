@@ -18,6 +18,7 @@ from app.core.security import hash_password, verify_password
 from app.factory.cv_factory import CVFactory
 from app.factory.preference_factory import PreferenceFactory
 from app.models.user import User
+from app.repositories.job_board_repo import JobBoardRepository
 from app.repositories.user_repo import UserRepository
 from app.schemas.auth import AuthTokens, LoginRequest, RegisterRequest
 from app.services.google_service import GoogleIdentity, read_google_token
@@ -63,6 +64,7 @@ class AuthService:
             # Someone else took the address in the meantime.
             raise DuplicateError(resource="User", field="email") from exc
         self.db.add(PreferenceFactory.generate_model(str(user.id)))
+        JobBoardRepository(self.db).add_defaults(user.id)
 
         tokens = await self.sessions.open(user)
         logger.info("User registered", extra={"user_id": str(user.id)})
@@ -130,6 +132,7 @@ class AuthService:
             async with self.db.begin_nested():
                 await self.user_repo.create_user(user)
                 self.db.add(PreferenceFactory.generate_model(str(user.id)))
+                JobBoardRepository(self.db).add_defaults(user.id)
         except IntegrityError as exc:
             # Created in the meantime: a double tap, or a sign-up with this address.
             existing = await self._find_google_user(person)

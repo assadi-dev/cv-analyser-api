@@ -8,6 +8,8 @@ import pytest
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 
+from app.schemas.job_board import JobBoardCreate
+from app.services.job_board_service import JobBoardService
 from app.core.dependencies import get_user_zone
 from app.core.exceptions import ValidationError
 from app.models import CV, Analyse, CandidatureStatusEvent, Preference
@@ -60,7 +62,8 @@ class TestStatusHistory:
 class TestApplicationStats:
     async def test_counts_only_the_users(self, db_session, test_user, other_user):
         service = CandidatureService(db_session)
-        await add(db_session, test_user, company_city="Nantes", source_platform="LinkedIn")
+        board = await JobBoardService(db_session).create(test_user.id, JobBoardCreate(name="LinkedIn"))
+        await add(db_session, test_user, company_city="Nantes", job_board_id=board.id)
         refused = await add(db_session, test_user, "interview")
         await service.set_status_candidature(refused.id, test_user.id, "rejected")
         await add(db_session, other_user, "accepted")
@@ -70,6 +73,7 @@ class TestApplicationStats:
         assert (stats.total, stats.sent, stats.interviews, stats.accepted, stats.rejected) == (2, 1, 1, 0, 1)
         assert stats.weekly[-1].count == 1
         assert stats.platforms.unknown == 1
+        assert [item.label for item in stats.platforms.items] == ["LinkedIn"]
 
 
 class TestScoresAndSetup:

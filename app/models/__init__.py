@@ -13,6 +13,7 @@ from app.models.chat_message import ChatMessage
 from app.models.contact import Contact
 from app.models.cv import CV
 from app.models.goal import Goal
+from app.models.job_board import JobBoard
 from app.models.kanban import Kanban
 from app.models.preference import Preference
 from app.models.user import User
@@ -30,4 +31,5 @@ __all__ = [
     "CandidatureStatusEvent",
     "Goal",
     "AuthSession",
+    "JobBoard",
 ]

@@ -18,7 +18,8 @@ from app.api.v1.auth import account_attempts, address_attempts
 from app.core.config import settings
 from app.core.database import get_db
 from app.main import app
-from app.models import AuthSession, Preference, User
+from app.core.job_boards import DEFAULT_JOB_BOARDS
+from app.models import AuthSession, JobBoard, Preference, User
 from app.services.provider_service import ProviderService
 
 PASSWORD = "Bonjour123"
@@ -100,6 +101,8 @@ class TestRegister:
         assert user.email_verified is False
         preferences = select(func.count(Preference.id)).where(Preference.user_id == user.id)
         assert (await db_session.execute(preferences)).scalar_one() == 1
+        boards = select(JobBoard.name).where(JobBoard.user_id == user.id)
+        assert sorted((await db_session.execute(boards)).scalars()) == sorted(DEFAULT_JOB_BOARDS)
 
     async def test_the_lifetimes_are_those_of_the_tokens(self, http, email):
         tokens = (await sign_up(http, email)).json()

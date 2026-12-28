@@ -125,7 +125,7 @@ def compute_application_stats(
         weekly=[PeriodCount(start=start, count=by_week[start]) for start in weeks],
         monthly=[PeriodCount(start=start, count=by_month[start]) for start in months],
         locations=_distribution(a.company_city or a.company_region for a in applications),
-        platforms=_distribution(a.source_platform for a in applications),
+        platforms=_distribution(a.job_board for a in applications),
         contracts=_distribution((a.contract_type for a in applications), always=get_args(ContractType)),
     )
 
