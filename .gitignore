@@ -89,3 +89,7 @@ Thumbs.db
 
 # Secrets
 secrets/*
+
+# Sauvegardes de base de données : elles contiennent des données personnelles.
+sauvegarde*.sql
+*_avant_*.sql
