@@ -50,6 +50,8 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
+With the web app next to this repository, `npm run dev:all` run from it applies the migrations of both sides and starts both servers. The API logs a `CRITICAL` line at startup when its database is behind the code.
+
 ## Authentication
 
 The API owns the accounts and the sessions. Every client works the same way:
