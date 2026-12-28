@@ -68,6 +68,10 @@ The API owns the accounts and the sessions. Every client works the same way:
 
 `POST /auth/token` is the former exchange, still used by the web app. It trusts its caller about who the user is: **do not expose the API while it exists.**
 
+## AI service
+
+A new account has no AI service: it stays empty until the user chooses one, in development too. Without a service, a model, or the key it needs, an analysis ends with an `error` event and a new conversation is refused with a 409. Both say what is missing: `service_missing`, `model_missing` or `key_missing`.
+
 ## Run tests
 ```bash
 pytest tests/unit/ -v

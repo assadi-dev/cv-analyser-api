@@ -39,8 +39,8 @@ class PreferenceUpdateRequest(AppBaseModel):
 
 class PreferencesResponseByUser(AppBaseModel):
     """User preferences response."""
-    ai_provider: str = Field(..., description="AI provider")
-    ai_model: str = Field(..., description="AI model")
+    ai_provider: str | None = Field(None, description="AI provider, None until one is chosen")
+    ai_model: str | None = Field(None, description="AI model")
     ai_base_url: str | None = Field(None, description="AI Provider base URL")
     preferred_language: str = Field(..., description="Preferred language")
     ats_threshold: int = Field(..., description="ATS threshold")
@@ -55,8 +55,8 @@ class PreferencesResponseByUser(AppBaseModel):
 
 class ProviderPreferencesResponse(AppBaseModel):
     """User preferences response."""
-    ai_provider: str = Field(..., description="AI provider")
-    ai_model: str = Field(..., description="AI model")
+    ai_provider: str | None = Field(None, description="AI provider, None until one is chosen")
+    ai_model: str | None = Field(None, description="AI model")
     has_ai_key: bool = Field(default=False, description="A key is saved. The key itself never comes back.")
     ai_base_url: str | None = Field(
         default=None,

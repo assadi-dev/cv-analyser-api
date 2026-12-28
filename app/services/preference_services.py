@@ -79,6 +79,12 @@ class PreferenceService:
         await self.preference_repo.clear_all_user_settings(uuid.UUID(user_id))
 
 
+    async def mark_welcome_seen(self, user_id: str) -> None:
+        """The welcome window will not open by itself again, on any device."""
+        user = await self.user_repo.get_by_id_with_preferences(uuid.UUID(user_id))
+        user.preferences.welcome_seen = True
+        await self.db.commit()
+
     async def update_ai_provider(self, user_id: str, inputs: Any) -> ProviderPreferencesResponse:
         """
         Update the AI provider for a user.
@@ -96,7 +102,7 @@ class PreferenceService:
         user.preferences.ai_model = inputs.ai_model
         user.preferences.ai_base_url = inputs.ai_base_url
         user.preferences.ai_api_key_encrypted = inputs.ai_api_key
-        user.preferences.ai_configured = True
+        user.preferences.ai_configured = user.preferences.missing_ai_setting is None
 
         await self.db.commit()
         await self.db.refresh(user)

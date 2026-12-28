@@ -11,6 +11,7 @@ from app.models.candidature import Candidature
 from app.models.candidature_status_event import CandidatureStatusEvent
 from app.models.cv import CV
 from app.models.preference import Preference
+from app.models.user import User
 from app.repositories.analyse_repo import IS_COMPLETE
 
 class StatsRepository:
@@ -72,6 +73,12 @@ class StatsRepository:
         result = await self.db.execute(
             select(
                 exists().where(Preference.user_id == user_id, Preference.ai_configured).label("ai_configured"),
+                exists()
+                .where(User.id == user_id, User.professional_title != "")
+                .label("has_title"),
+                exists()
+                .where(Preference.user_id == user_id, Preference.welcome_seen)
+                .label("welcome_seen"),
                 exists().where(CV.user_id == user_id).label("has_cv"),
                 exists().where(Analyse.user_id == user_id, IS_COMPLETE).label("has_analysis"),
                 exists().where(Candidature.user_id == user_id).label("has_application"),

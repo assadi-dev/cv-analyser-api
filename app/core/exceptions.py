@@ -143,6 +143,17 @@ class ConflictError(AppError):
     error_code = "CONFLICT"
 
 
+class AIServiceNotConfiguredError(ConflictError):
+    """The user has not chosen an AI service, or not all of its settings."""
+    error_code = "AI_SERVICE_NOT_CONFIGURED"
+
+    def __init__(self, cause: str, provider: str | None = None) -> None:
+        super().__init__(
+            detail="The AI service is not fully set up",
+            context={"cause": cause, "provider": provider},
+        )
+
+
 class DuplicateError(ConflictError):
     """Entity with the same unique key already exists."""
     error_code = "DUPLICATE_ENTITY"

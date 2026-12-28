@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.agent_chat import AgentChatState, agent_chat_graph, build_system_prompt
 from app.core.config import settings
 from app.core.database import AsyncSessionFactory
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import AIServiceNotConfiguredError, NotFoundError
 from app.core.logging import get_logger
 from app.models.chat_conversation import ChatConversation
 from app.models.chat_message import ChatMessage
@@ -202,6 +202,8 @@ class ChatAgentService:
             preference = await preference_repo.get_by_user_id(user_id)
             if preference is None:
                 raise NotFoundError(resource="Preference", resource_id=str(user_id))
+            if missing := preference.missing_ai_setting:
+                raise AIServiceNotConfiguredError(missing, preference.ai_provider)
 
             # An analyse_id coming from the client must be proven to belong to
             # the caller before we write the link onto that row.

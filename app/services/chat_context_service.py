@@ -12,7 +12,11 @@ import uuid
 from cryptography.fernet import InvalidToken
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.exceptions import (
+    AIServiceNotConfiguredError,
+    BadRequestError,
+    NotFoundError,
+)
 from app.core.logging import get_logger
 from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.repositories.preference_repo import PreferenceRepository
@@ -37,6 +41,7 @@ class ChatContextService:
         Gauge for one conversation, or for the model a new one would start on.
 
         Raises:
+            AIServiceNotConfiguredError: no service, or no model, was chosen yet.
             NotFoundError: the conversation does not exist or is not the user's,
                 or there is no saved preference to take a model from.
         """
@@ -45,6 +50,10 @@ class ChatContextService:
         if conversation_id is None:
             if preference is None:
                 raise NotFoundError(resource="Preference", resource_id=str(user_id))
+            if not preference.ai_provider or not preference.ai_model:
+                raise AIServiceNotConfiguredError(
+                    preference.missing_ai_setting, preference.ai_provider
+                )
             provider, model, used_tokens = preference.ai_provider, preference.ai_model, 0
         else:
             conversation = await ChatConversationRepository(self.db).get_for_user(

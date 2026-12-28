@@ -30,17 +30,14 @@ from app.services.token_usage_service import TokenUsageTracker
 
 logger = get_logger(__name__)
 
-# They run without a key, or say themselves that one is needed.
-_KEYLESS_PROVIDERS = ("ollama", "custom")
 
-
-def _provider_error(cause: str, provider: str, step: str | None) -> dict[str, Any]:
+def _provider_error(cause: str, provider: str | None, step: str | None) -> dict[str, Any]:
     """The last SSE event of an analysis the AI service stopped."""
     return {
         "type": "error",
         "message": "The AI service could not be used.",
         "error_code": "AI_PROVIDER_ERROR",
-        # An AIProviderTestError, or "key_missing": for the client to word.
+        # An AIProviderTestError, for the client to word.
         "cause": cause,
         "provider": provider,
         "step": step,
@@ -159,8 +156,8 @@ class AnalyseService:
             # Encrypted with a SECRET_KEY that has changed since: useless, like a refused key.
             yield _provider_error("key_rejected", preference.ai_provider, "scoring")
             return
-        if not api_key and preference.ai_provider not in _KEYLESS_PROVIDERS:
-            yield _provider_error("key_missing", preference.ai_provider, "scoring")
+        if missing := preference.missing_ai_setting:
+            yield _provider_error(missing, preference.ai_provider, "scoring")
             return
 
         # Created before the pipeline so its id can travel with every SSE event,

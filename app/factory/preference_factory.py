@@ -11,9 +11,6 @@ class PreferenceFactory:
     def generate_model(user_id: str) -> Preference:
         return Preference(
             user_id=user_id,
-            ai_provider=PreferencesDefaultConfigs.ai_provider,
-            ai_model=PreferencesDefaultConfigs.ai_model,
-            ai_base_url=PreferencesDefaultConfigs.ai_base_url,
             preferred_language=PreferencesDefaultConfigs.preferred_language,
             ats_threshold=PreferencesDefaultConfigs.ats_threshold,
             recommendation_detail=PreferencesDefaultConfigs.recommendation_detail,

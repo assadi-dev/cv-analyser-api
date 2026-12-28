@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.endpoint_guard import EndpointRefusedError, guarded_transport
 from app.core.exceptions import AIProviderError
 from app.core.logging import get_logger
+from app.core.preferences import MissingAISetting
 from app.models.preference import Preference
 from app.schemas.user import AIProviderTestError, AIProviderTestResponse
 
@@ -245,8 +246,25 @@ class ProviderService:
             ) from exc
 
     @staticmethod
+    def incomplete(
+        missing: MissingAISetting, provider: str | None, model: str | None
+    ) -> AIProviderTestResponse:
+        """The answer of a test that could not even be tried."""
+        return AIProviderTestResponse(
+            success=False,
+            provider=provider,
+            model=model,
+            message="The AI service is not fully set up.",
+            error_code=missing,
+        )
+
+    @staticmethod
     async def test_provider(preferences: Preference) -> AIProviderTestResponse:
         """Tests the connection to the AI provider the user has saved."""
+        if missing := preferences.missing_ai_setting:
+            return ProviderService.incomplete(
+                missing, preferences.ai_provider, preferences.ai_model
+            )
         try:
             api_key = (
                 ProviderService.decrypt_api_key(preferences.ai_api_key_encrypted)

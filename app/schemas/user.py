@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
+from app.core.preferences import MissingAISetting
 from app.schemas.common import AppBaseModel, IDSchema, TimestampSchema
 
 AIProvider = Literal["openai", "anthropic", "groq", "mistral", "openrouter", "ollama", "custom"]
@@ -52,11 +53,13 @@ class AIProviderUpdate(AppBaseModel):
     """Schema for updating the active AI provider and API key."""
 
     ai_provider: AIProvider
-    ai_model: str = Field(..., min_length=1, max_length=100)
+    ai_model: str | None = Field(
+        default=None, max_length=100, description="Can be chosen later: nothing runs without it."
+    )
     ai_api_key: str | None = Field(
         default=None,
-        description="Plain-text API key — stored encrypted at rest. "
-                    "Optional for Ollama and for a custom service.",
+        description="Plain-text API key — stored encrypted at rest. Can be given later: only "
+                    "Ollama and a custom service run without it.",
     )
     ai_base_url: str | None = Field(
         default=None,
@@ -72,14 +75,13 @@ class AIProviderUpdate(AppBaseModel):
 
     @model_validator(mode="after")
     def validate_credentials(self) -> "AIProviderUpdate":
-        if self.ai_provider not in ("ollama", "custom") and not (self.ai_api_key or self.keep_ai_key):
-            raise ValueError(f"ai_api_key is required for provider '{self.ai_provider}'")
+        self.ai_model = self.ai_model or None
         if self.ai_provider == "custom" and not (self.ai_base_url or "").strip():
             raise ValueError("ai_base_url is required for a custom service")
         return self
 
 
-AIProviderTestError = Literal[
+AIProviderTestError = MissingAISetting | Literal[
     "key_rejected",
     "model_not_found",
     "rate_limited",
@@ -94,8 +96,8 @@ class AIProviderTestResponse(AppBaseModel):
     """Response after testing an AI provider connection."""
 
     success: bool
-    provider: str
-    model: str
+    provider: str | None
+    model: str | None
     message: str
     latency_ms: int | None = None
     error_code: AIProviderTestError | None = Field(
@@ -123,10 +125,10 @@ class UserResponse(IDSchema, TimestampSchema):
     professional_title: str | None = None
     avatar_url: str | None = None
     auth_provider: str
-    ai_provider: AIProvider
-    ai_model: str
+    ai_provider: AIProvider | None = Field(default=None, description="None until one is chosen.")
+    ai_model: str | None = None
     has_ai_key: bool = Field(default=False, description="A key is saved. The key itself never comes back.")
-    ai_configured: bool = Field(default=False, description="False while the default service was never confirmed.")
+    ai_configured: bool = Field(default=False, description="The service chosen has all it needs to run.")
     ai_base_url: str | None = None
     preferred_language: Language
     ats_threshold: int

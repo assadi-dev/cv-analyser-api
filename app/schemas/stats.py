@@ -10,6 +10,8 @@ class SetupResponse(AppBaseModel):
     """What a new user has already done."""
 
     ai_configured: bool
+    has_title: bool
+    welcome_seen: bool
     has_cv: bool
     has_analysis: bool
     has_application: bool

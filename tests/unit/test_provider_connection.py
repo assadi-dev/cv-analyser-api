@@ -119,8 +119,8 @@ async def test_production_refuses_to_save_a_private_address(monkeypatch):
 def test_what_each_provider_requires():
     AIProviderUpdate(ai_provider="ollama", ai_model="m")
     AIProviderUpdate(ai_provider="custom", ai_model="m", ai_base_url="https://llm.example.com/v1")
-    with pytest.raises(ValidationError, match="ai_api_key"):
-        AIProviderUpdate(ai_provider="openai", ai_model="m")
+    # The model and the key can come later.
+    AIProviderUpdate(ai_provider="openai")
     with pytest.raises(ValidationError, match="ai_base_url"):
         AIProviderUpdate(ai_provider="custom", ai_model="m", ai_base_url="  ")
 
