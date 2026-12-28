@@ -4,8 +4,9 @@ Application configuration module.
 Loads all settings from environment variables with strict typing and validation.
 """
 
-from typing import Literal
-from pydantic import Field, field_validator
+from typing import Literal, Self
+
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.identity import APP_NAME, APP_VERSION
@@ -86,6 +87,20 @@ class Settings(BaseSettings):
     )
 
     # -------------------------------------------------------------------------
+    # E-mails
+    # -------------------------------------------------------------------------
+    # Empty: nothing is sent. In development the e-mails are written to MAIL_DIR.
+    smtp_host: str = Field(default="")
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = Field(default="")
+    smtp_password: SecretStr = Field(default=SecretStr(""))
+    # starttls: port 587. tls: port 465. none: a local test server only.
+    smtp_security: Literal["starttls", "tls", "none"] = Field(default="starttls")
+    # The address alone: the name shown beside it is the product's.
+    mail_from: str = Field(default="")
+    mail_dir: str = Field(default="mails")
+
+    # -------------------------------------------------------------------------
     # AI Provider
     # -------------------------------------------------------------------------
     default_ai_base_url: str = Field(default="http://localhost:11434")
@@ -161,6 +176,15 @@ class Settings(BaseSettings):
                 "postgresql+asyncpg://user:pass@host:port/db"
             )
         return v
+
+    @model_validator(mode="after")
+    def validate_smtp(self) -> Self:
+        """A half-filled setup is refused at startup, not at the first e-mail."""
+        if self.smtp_host and not self.mail_from:
+            raise ValueError("MAIL_FROM is required with SMTP_HOST")
+        if self.smtp_username and self.smtp_security == "none":
+            raise ValueError("SMTP_SECURITY=none would send the SMTP password in clear")
+        return self
 
 
 # Singleton — import this everywhere

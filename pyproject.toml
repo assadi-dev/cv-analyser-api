@@ -46,6 +46,9 @@ dependencies = [
     "python-slugify>=8.0.0",
     "cryptography>=42.0.0",
     "pillow>=12.2.0",
+    # E-mails (tzdata: Windows has no time zones of its own)
+    "jinja2>=3.1.6",
+    "tzdata>=2026.1 ; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

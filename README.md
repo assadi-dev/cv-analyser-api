@@ -86,6 +86,16 @@ The web app is a client like any other: better-auth only keeps the session of th
 
 `SECRET_KEY` signs the tokens and encrypts the saved AI keys: changing it signs everyone out and makes those keys unreadable.
 
+## E-mails
+
+`app/services/mail_service.py` sends them, in French, as HTML and plain text. Their texts are in `app/templates/emails`. A failure is logged and never stops what the user was doing.
+
+- **In development**, leave `SMTP_HOST` empty: nothing is sent. Each e-mail is written to the `mails` folder, and the console gives its path to open in a browser.
+- **To send them**, set `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `MAIL_FROM` with the values of any SMTP provider. The connection uses STARTTLS on port 587; set `SMTP_SECURITY=tls` and `SMTP_PORT=465` for a provider that asks for TLS from the start. The domain of `MAIL_FROM` must be allowed by the provider (SPF and DKIM), or the e-mails land in spam.
+- **To check the settings**, send yourself one: `uv run python scripts/try_email.py you@example.com`.
+
+Outside development, an empty `SMTP_HOST` logs an error for each e-mail and writes nothing to disk.
+
 ## AI service
 
 A new account has no AI service: it stays empty until the user chooses one, in development too. Without a service, a model, or the key it needs, an analysis ends with an `error` event and a new conversation is refused with a 409. Both say what is missing: `service_missing`, `model_missing` or `key_missing`.

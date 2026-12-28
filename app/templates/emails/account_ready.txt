@@ -1,0 +1,10 @@
+{% extends "_layout.txt" %}
+{% block body %}Votre adresse est confirmée. Trois étapes avant votre première analyse :
+
+1. Indiquez le métier visé. Il sert à orienter les conseils.
+2. Choisissez votre service d'IA. {{ product }} analyse vos CV avec votre propre accès.
+3. Importez votre CV. Au format PDF, DOCX ou TXT.
+
+Ouvrir {{ product }} :
+{{ url }}{% endblock %}
+{% block reason %}Vous recevez cet e-mail car votre compte {{ product }} vient d'être validé.{% endblock %}

@@ -1,0 +1,42 @@
+{% import "_parts.html" as ui %}
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light only">
+<meta name="x-apple-disable-message-reformatting">
+<title>{{ subject }}</title>
+<style>
+  body { margin:0; padding:0; -webkit-text-size-adjust:100%; }
+  @media only screen and (max-width:600px) {
+    .outer { padding:16px 12px !important; }
+    .card { padding:28px 20px !important; }
+    .title { font-size:24px !important; }
+    .btn { width:100% !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background:#F5F3FF;">
+{# Shown by mailboxes beside the subject, never in the e-mail itself. #}
+<div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{% block preview %}{% endblock %}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F5F3FF">
+<tr><td class="outer" align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;">
+<tr><td style="padding:0 4px 20px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+<td width="40" height="40" align="center" bgcolor="#7C3AED" style="border-radius:11px;font-family:{{ ui.title_font }};font-size:22px;font-weight:700;color:#FFFFFF;">{{ product[0] }}</td>
+<td style="padding-left:10px;font-family:{{ ui.title_font }};font-size:22px;font-weight:700;color:#0F172A;">{{ product }}</td>
+</tr></table>
+</td></tr>
+<tr><td class="card" bgcolor="#FFFFFF" style="padding:40px;border:1px solid #E4DFFA;border-radius:20px;">
+<h1 class="title" style="margin:0;font-family:{{ ui.title_font }};font-size:28px;line-height:1.25;color:#0F172A;">{% block title %}{% endblock %}</h1>
+{{ ui.greeting(first_name) }}
+{% block body %}{% endblock %}
+</td></tr>
+<tr><td style="padding:20px 8px 0;font-family:{{ ui.text_font }};font-size:12px;line-height:1.6;color:#5B6478;">{% block reason %}{% endblock %}<br>{{ product }}, l'analyse de CV face à une offre d'emploi.</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>

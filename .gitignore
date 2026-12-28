@@ -66,6 +66,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# E-mails written in development: they hold sign-in links
+mails/
+
 # File uploads
 uploads/
 
