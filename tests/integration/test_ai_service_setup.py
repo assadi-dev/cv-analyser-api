@@ -11,10 +11,8 @@ import uuid
 import pytest
 from sqlalchemy import select
 
-from app.core.security import create_api_token
+from app.core.security import create_access_token
 from app.models import Analyse, ChatConversation
-from app.repositories.preference_repo import PreferenceRepository
-from app.repositories.user_repo import UserRepository
 from app.schemas.analyse import AnalyseRequestTemporary
 from app.services.analyse_service import AnalyseService
 from app.services.provider_service import ProviderService
@@ -60,14 +58,6 @@ async def test_a_new_account_has_no_service(client):
     assert (profile["ai_configured"], profile["has_ai_key"]) == (False, False)
     preferences = (await client.get("/preferences/profile")).json()
     assert (preferences["ai_provider"], preferences["ai_model"]) == (None, None)
-
-
-async def test_neither_has_one_made_by_the_former_exchange(db_session):
-    user, _ = await UserRepository(db_session).get_or_create_from_session(
-        email=f"{uuid.uuid4().hex}@example.com"
-    )
-    saved = await PreferenceRepository(db_session).create_settings(str(user.id))
-    assert (saved.ai_provider, saved.ai_model, saved.ai_base_url) == (None, None, None)
 
 
 @pytest.mark.parametrize(("settings", "missing"), INCOMPLETE)
@@ -155,5 +145,5 @@ async def test_the_title_is_known(client):
 
 
 async def test_a_stranger_cannot_mark_it(http):  # noqa: F811
-    http.headers["Authorization"] = f"Bearer {create_api_token(str(uuid.uuid4()))}"
+    http.headers["Authorization"] = f"Bearer {create_access_token(uuid.uuid4(), uuid.uuid4())}"
     assert (await http.post("/preferences/welcome-seen")).status_code == 404

@@ -33,8 +33,6 @@ def _test_database_url() -> str:
 TEST_DATABASE_URL = _test_database_url()
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ.setdefault("SECRET_KEY", "test-secret-key-minimum-32-characters-long-for-testing")
-os.environ.setdefault("BETTER_AUTH_SECRET", "test-better-auth-secret-32-chars-ok")
-os.environ.setdefault("BETTER_AUTH_URL", "http://localhost:3000")
 os.environ.setdefault("ENVIRONMENT", "development")
 
 

@@ -17,7 +17,6 @@ from sqlalchemy import func, select, update
 from app.api.v1.auth import account_attempts, address_attempts
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import create_api_token
 from app.main import app
 from app.models import AuthSession, Preference, User
 from app.services.provider_service import ProviderService
@@ -318,13 +317,16 @@ class TestAccessToken:
         late = {"Authorization": f"Bearer {phone['access_token']}"}
         assert code(await http.get("/preferences/profile", headers=late)) == (404, "NOT_FOUND")
 
-    async def test_the_former_tokens_still_open_it(self, http, test_user, db_session):
-        """Until the web app stops using them."""
-        db_session.add(Preference(user_id=test_user.id))
-        await db_session.flush()
-        user_id = str(test_user.id)
-        db_session.expunge(test_user)
-        assert (await me(http, create_api_token(user_id))).status_code == 200
+    async def test_a_token_of_the_former_exchange_is_refused(self, http, test_user):
+        """It was signed with the same key and may not have expired: its type gives it away."""
+        now = datetime.now(UTC)
+        claims = {"sub": str(test_user.id), "type": "api_token", "iat": now, "exp": now + timedelta(days=30)}
+        former = jwt.encode(claims, settings.secret_key, algorithm=settings.algorithm)
+        assert code(await me(http, former)) == (401, "INVALID_TOKEN")
+
+    async def test_the_former_exchange_is_gone(self, http):
+        response = await http.post("/auth/token", json={"encrypted_key": "a", "iv": "b", "encrypted_data": "c"})
+        assert response.status_code == 404
 
 
 async def test_two_renewals_at_once_never_both_succeed():

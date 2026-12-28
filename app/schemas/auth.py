@@ -1,12 +1,10 @@
-"""Auth schemas: accounts, sessions, and the former token exchange."""
+"""Auth schemas: accounts and sessions."""
 
-from datetime import datetime
 from typing import Annotated
 
 from pydantic import ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator
 
 from app.schemas.common import AppBaseModel
-from app.schemas.encryption import DecryptionPayload
 
 
 class Credentials(AppBaseModel):
@@ -74,36 +72,4 @@ class AuthTokens(AppBaseModel):
 class RemoveUserRequest(AppBaseModel):
     """Request body for removing a user."""
 
-    confirm: bool = Field(False, description="Confirmation")  
-
-
-class TokenExchangeRequest(DecryptionPayload):
-    """Request body for the token exchange endpoint."""
-    pass
-
-
-
-class TokenResponse(AppBaseModel):
-    """Response after a successful token exchange."""
-
-    token: str = Field(description="FastAPI autonomous JWT token")
-    type: str = Field(default="bearer")
-    expires_at: datetime = Field(description="Token validity in days")
-    expires_in_days: int = Field(description="Token validity in days")
-
-
-class UserSessionInfo(AppBaseModel):
-    """Minimal user info returned alongside the token."""
-
-    id: str
-    email: str
-    first_name: str | None = None
-    last_name: str | None = None
-    avatar_url: str | None = None
-
-
-class JWTPayload(AppBaseModel):
-    sub: str = Field(description="User ID")
-    iat: datetime = Field(description="Token issuance time")
-    exp: datetime = Field(description="Token expiration time")
-    type: str = Field(description="Token type")
+    confirm: bool = Field(False, description="Confirmation")

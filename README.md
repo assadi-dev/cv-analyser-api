@@ -7,7 +7,7 @@ AI-powered personal job application tracker — FastAPI backend.
 - **SQLAlchemy 2.x** (async) + Alembic + PostgreSQL 16
 - **LangGraph** + LangChain for AI agents
 - **SSE** for real-time streaming
-- **better-auth** token exchange bridge
+- **JWT** accounts and sessions of its own, for the web app and a mobile app alike
 
 ## Prerequisites
 
@@ -78,7 +78,9 @@ An account is found by its Google id, never by its e-mail alone. When an account
 - the account is not linked to another Google account;
 - it has no password, or its e-mail was verified. Someone could otherwise sign up with the address of another person and keep their password on the account.
 
-`POST /auth/token` is the former exchange, still used by the web app. It trusts its caller about who the user is: **do not expose the API while it exists.**
+The web app is a client like any other: better-auth only keeps the session of the browser there, and its server holds the tokens of this API.
+
+`SECRET_KEY` signs the tokens and encrypts the saved AI keys: changing it signs everyone out and makes those keys unreadable.
 
 ## AI service
 

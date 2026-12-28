@@ -10,7 +10,7 @@ from fastapi import Depends, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.exceptions import UnauthorizedError, ValidationError
-from app.core.security import decode_api_token
+from app.core.security import decode_access_token
 
 # ---------------------------------------------------------------------------
 # Auth scheme
@@ -23,7 +23,7 @@ async def get_current_user_id(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
 ) -> str | None:
     """
-    FastAPI dependency — extracts and validates the API token from Authorization header.
+    FastAPI dependency — extracts and validates the access token from Authorization header.
 
     Returns the authenticated user's ID (UUID string).
 
@@ -38,7 +38,7 @@ async def get_current_user_id(
     if credentials is None:
         raise UnauthorizedError(detail="Authorization header is missing")
 
-    return decode_api_token(credentials.credentials)
+    return decode_access_token(credentials.credentials)
 
 
 # ---------------------------------------------------------------------------

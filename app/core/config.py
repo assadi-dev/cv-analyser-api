@@ -57,8 +57,6 @@ class Settings(BaseSettings):
     algorithm: str = Field(default="HS256")
     access_token_expire_minutes: int = Field(default=15, ge=1, le=60)
     refresh_token_expire_days: int = Field(default=30, ge=1, le=365)
-    # Tokens of the former exchange (/auth/token), until the web app stops using it.
-    api_token_expire_days: int = Field(default=30, ge=1, le=365)
 
     # The app whose Google sign-ins are accepted. Several (web, Android, iOS) are
     # separated by commas. Empty: Google is off.
@@ -116,7 +114,6 @@ class Settings(BaseSettings):
     upload_dir: str = Field(default="uploads")
     max_cv_size_mb: int = Field(default=10, ge=1, le=50)
     cv_dir: str = Field(default="cv")
-    secrets_dir: str = Field(default="secrets")
 
     # -------------------------------------------------------------------------
     # Allowed CV extensions

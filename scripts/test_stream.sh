@@ -35,9 +35,9 @@ if [[ -z "${API_TOKEN:-}" ]]; then
   echo "→ Génération d'un token API..." >&2
   API_TOKEN="$(
     USER_ID="${USER_ID:-}" "$PYTHON" - <<'PY' 2>/dev/null | tail -1
-import asyncio, os, sys
+import asyncio, os, sys, uuid
 from app.core.config import settings
-from app.core.security import create_api_token
+from app.core.security import create_access_token
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
@@ -53,7 +53,7 @@ async def first_user() -> str:
     return str(row[0])
 
 user_id = os.environ.get("USER_ID") or asyncio.run(first_user())
-print(create_api_token(user_id))
+print(create_access_token(uuid.UUID(user_id), uuid.uuid4()))
 PY
   )"
   [[ -n "$API_TOKEN" ]] || { echo "Échec de génération du token" >&2; exit 1; }

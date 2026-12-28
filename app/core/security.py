@@ -1,10 +1,9 @@
 """
 Security module: password hashing, and the tokens the API signs and checks.
 
-Three kinds of tokens, told apart by their `type` claim:
+Two kinds of tokens, told apart by their `type` claim:
 - access: opens the API for a few minutes;
-- refresh: gives a new pair, once. See SessionService;
-- api_token: what the former exchange (/auth/token) still gives the web app.
+- refresh: gives a new pair, once. See SessionService.
 """
 
 import hashlib
@@ -12,7 +11,6 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 import jwt
 from pwdlib import PasswordHash
 
@@ -20,16 +18,11 @@ from app.core.config import settings
 from app.core.exceptions import (
     ExpiredTokenError,
     InvalidTokenError,
-    UnauthorizedError,
 )
-from app.core.logging import get_logger
-from app.schemas.auth import JWTPayload
 
-logger = get_logger(__name__)
 
 _ACCESS = "access"
 _REFRESH = "refresh"
-_LEGACY = "api_token"
 
 # ---------------------------------------------------------------------------
 # Password hashing (Argon2)
@@ -99,89 +92,6 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def decode_api_token(token: str) -> str:
+def decode_access_token(token: str) -> str:
     """The id of the user behind the token of an Authorization header."""
-    return str(_decode(token, _ACCESS, _LEGACY)["sub"])
-
-
-def create_api_token(user_id: str) -> str:
-    """The long-lived token of the former exchange (/auth/token)."""
-    token = _sign(_LEGACY, user_id, timedelta(days=settings.api_token_expire_days))
-    logger.info("API token created", extra={"user_id": user_id})
-    return token
-
-
-def get_jwt_payload(token: str) -> JWTPayload:
-    """The claims of a token of the former exchange."""
-    return JWTPayload(**_decode(token, _LEGACY))
-
-
-# ---------------------------------------------------------------------------
-# Better Auth token exchange — called ONCE during login
-# ---------------------------------------------------------------------------
-
-async def verify_better_auth_session(session_token: str) -> dict[str, Any]:
-    """
-    Validates a better-auth session token by calling the Next.js auth endpoint.
-
-    This is called ONLY during the token exchange (/api/v1/auth/token).
-    After the exchange, FastAPI uses its own JWT — no further calls needed.
-
-    Args:
-        session_token: The session token issued by better-auth.
-
-    Returns:
-        User data dict from better-auth.
-
-    Raises:
-        UnauthorizedError: If the session is invalid or expired.
-    """
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(
-                f"{settings.better_auth_url}/api/auth/get-session",
-                headers={"Authorization": f"Bearer {session_token}"},
-            )
-
-        if response.status_code != 200:
-            logger.warning(
-                "better-auth session validation failed",
-                extra={
-                    "status_code": response.status_code,
-                    "better_auth_url": settings.better_auth_url,
-                    "response_text": response.text[:500] if response.text else None,
-                },
-            )
-            raise UnauthorizedError(detail="Invalid or expired session")
-
-        try:
-            data: dict[str, Any] = response.json()
-        except Exception as exc:
-            logger.error(
-                "Failed to parse better-auth response as JSON",
-                exc_info=exc,
-                extra={"response_text": response.text[:500]},
-            )
-            raise UnauthorizedError(detail="Invalid session response format") from exc
-
-        if not data or not isinstance(data, dict):
-            logger.warning(
-                "better-auth response is empty or not a dict",
-                extra={"response": str(data)[:100]},
-            )
-            raise UnauthorizedError(detail="Invalid session response format")
-
-        user = data.get("user")
-
-        if not user:
-            raise UnauthorizedError(detail="No user in session response")
-
-        return user
-
-    except httpx.RequestError as exc:
-        logger.error(
-            "Failed to reach better-auth server",
-            exc_info=exc,
-            extra={"better_auth_url": settings.better_auth_url},
-        )
-        raise UnauthorizedError(detail="Authentication service unavailable") from exc
+    return str(_decode(token, _ACCESS)["sub"])
