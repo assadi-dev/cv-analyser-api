@@ -11,6 +11,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 
+from app.agents.nodes.ats_gender import masculine, strip_inclusive_endings
 from app.agents.nodes.ats_noise import NOISE
 from app.agents.state import AnalyseState
 from app.core.logging import get_logger
@@ -43,7 +44,7 @@ STOPWORDS: frozenset[str] = frozenset({
     "fait", "faites", "fais", "peut", "peux", "pouvez", "pourra", "doit",
     "dois", "devez", "devra", "va", "vas", "vont", "aller", "prendre",
     "prend", "mettre", "met", "existe", "existent", "permet", "permettre",
-    "rejoins", "rejoindre", "travailler", "travaille",
+    "rejoins", "rejoindre", "travailler", "travaille", "chargee", "recherchee",
     # French — job-ad filler nouns / adjectives
     "poste", "profil", "mission", "missions", "offre", "offres", "entreprise",
     "societe", "equipe", "equipes", "candidat", "candidate", "candidature",
@@ -136,7 +137,7 @@ def tokenize(text: str) -> list[str]:
     Returns:
         Tokens in order of appearance (duplicates kept, for frequency counts).
     """
-    normalized = fold_accents(text.lower())
+    normalized = strip_inclusive_endings(fold_accents(text.lower()))
 
     tokens: list[str] = []
     for raw in _TOKEN_RE.findall(normalized):
@@ -154,17 +155,19 @@ def token_variants(token: str) -> set[str]:
     """
     Returns the equivalent spellings of a token.
 
-    Lets "node.js" match "nodejs" and "ci-cd" match "cicd", which are the
-    same skill written differently in a CV and in a job offer.
+    Lets "node.js" match "nodejs", "ci-cd" match "cicd" and "developpeuse"
+    match "developpeur": the same thing written differently in a CV and in a
+    job offer.
 
     Args:
         token: A normalized token.
 
     Returns:
-        Set containing the token and its punctuation-free form.
+        The token, its punctuation-free form and the masculine of both.
     """
     compact = token.replace(".", "").replace("-", "").replace("_", "")
-    return {token, compact} if compact else {token}
+    spellings = {token, compact} if compact else {token}
+    return spellings | {masculine(spelling) for spelling in spellings}
 
 
 def strip_markup(text: str) -> str:
@@ -195,7 +198,12 @@ def extract_keywords(text: str, top_n: int = 40) -> list[str]:
     Returns:
         List of keywords sorted by frequency (most common first).
     """
-    counter = Counter(tokenize(strip_markup(text)))
+    # A job written in both genders is one demand, under its first spelling:
+    # the application looks that spelling up in the offer to show it.
+    spellings: dict[str, str] = {}
+    counter: Counter[str] = Counter()
+    for token in tokenize(strip_markup(text)):
+        counter[spellings.setdefault(masculine(token), token)] += 1
     return [word for word, _ in counter.most_common(top_n)]
 
 
