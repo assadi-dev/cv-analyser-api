@@ -302,6 +302,22 @@ class TestAccessToken:
         for token, expected in refused.items():
             assert code(await me(http, token)) == (401, expected)
 
+    async def test_a_removed_account_signs_its_other_devices_out(
+        self, http, db_session, email, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
+        web = (await sign_up(http, email)).json()
+        phone = (await sign_in(http, email)).json()
+        headers = {"Authorization": f"Bearer {web['access_token']}"}
+        removal = await http.post("/account/remove", json={"confirm": True}, headers=headers)
+        assert removal.status_code == 200
+
+        db_session.expire_all()
+        assert code(await me(http, phone["access_token"])) == (401, "INVALID_TOKEN")
+        assert code(await renew(http, phone)) == (401, "INVALID_TOKEN")
+        late = {"Authorization": f"Bearer {phone['access_token']}"}
+        assert code(await http.get("/preferences/profile", headers=late)) == (404, "NOT_FOUND")
+
     async def test_the_former_tokens_still_open_it(self, http, test_user, db_session):
         """Until the web app stops using them."""
         db_session.add(Preference(user_id=test_user.id))

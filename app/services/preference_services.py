@@ -7,7 +7,7 @@ from app.repositories.user_repo import UserRepository
 from app.schemas.preference import PreferencesResponseByUser
 import uuid
 from fastapi.exceptions import HTTPException
-from app.core.exceptions import BadRequestError
+from app.core.exceptions import BadRequestError, NotFoundError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import get_logger
 from app.repositories.preference_repo import PreferenceRepository
@@ -32,6 +32,8 @@ class PreferenceService:
         Get the settings for a user.
         """
         preferences = await self.preference_repo.get_by_user_id(uuid.UUID(user_id))
+        if preferences is None:
+            raise NotFoundError("Preferences")
         return PreferencesResponseByUser.model_validate(preferences)
 
     async def update_analysis_preferences(self, user_id: str, inputs: Any) -> PreferencesResponseByUser:

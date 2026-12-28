@@ -1,5 +1,5 @@
 from app.repositories.user_repo import UserRepository
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import InvalidTokenError
 from app.schemas.user import UserResponse
 from app.core.exceptions import BadRequestError
 from app.schemas.auth import RemoveUserRequest
@@ -26,12 +26,12 @@ async def get_me(
     db: AsyncSession = Depends(get_db),
 ) -> UserResponse:
 
-    if not user_id:
-        raise NotFoundError("User")
-
     repo = UserRepository(db)
     user = await repo.get_user_with_preferences(uuid.UUID(user_id))
-    
+    if user is None:
+        # The account was removed from another device: this one has to sign in again.
+        raise InvalidTokenError(detail="Account removed")
+
     return UserResponse.model_validate(user)
 
 
