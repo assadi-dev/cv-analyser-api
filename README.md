@@ -96,6 +96,18 @@ uv run pytest tests/unit/ -v
 uv run pytest --cov=app          # the integration tests use a database named <yours>_test
 ```
 
+## Version
+
+The version is declared in `pyproject.toml` only; `/health` and the API docs return it.
+It follows [semantic versioning](https://semver.org) and moves independently of the web app's.
+
+With everything committed:
+
+```bash
+scripts/release.sh patch   # or minor, major: bumps, commits, tags vX.Y.Z
+git push --follow-tags
+```
+
 ## Generate migration
 ```bash
 uv run alembic revision --autogenerate -m "description"

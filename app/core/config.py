@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.core.identity import APP_NAME
+from app.core.identity import APP_NAME, APP_VERSION
 
 
 class Settings(BaseSettings):
@@ -24,7 +24,6 @@ class Settings(BaseSettings):
     # -------------------------------------------------------------------------
     # Application
     # -------------------------------------------------------------------------
-    app_version: str = Field(default="0.1.0", description="Semantic version")
     debug: bool = Field(default=False, description="Enable debug mode")
     environment: Literal["development", "staging", "production"] = Field(
         default="development",
@@ -35,6 +34,10 @@ class Settings(BaseSettings):
     def app_name(self) -> str:
         """Not a setting: it comes with the code, like the version."""
         return APP_NAME
+
+    @property
+    def app_version(self) -> str:
+        return APP_VERSION
 
     # -------------------------------------------------------------------------
     # Database
