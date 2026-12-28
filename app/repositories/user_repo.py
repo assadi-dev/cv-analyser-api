@@ -37,6 +37,14 @@ class UserRepository(BaseRepository[User]):
         return result.scalar_one_or_none()
 
 
+    async def get_by_google_id(self, google_id: str) -> User | None:
+        """Fetches the user a Google account is linked to."""
+        result = await self.db.execute(
+            select(User).where(User.auth_provider_id == google_id)
+        )
+        return result.scalar_one_or_none()
+
+
     async def create_user(self, user: User) -> User:
         """Persists a new user entity."""
         self.db.add(user)

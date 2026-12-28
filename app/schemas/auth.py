@@ -51,6 +51,10 @@ class LoginRequest(Credentials):
     ]
 
 
+class GoogleLoginRequest(AppBaseModel):
+    id_token: str = Field(max_length=4096, description="The ID token given by Google to the app")
+
+
 class RefreshTokenRequest(AppBaseModel):
     """To renew a session, or to close it."""
 

@@ -20,6 +20,7 @@ from app.repositories.preference_repo import PreferenceRepository
 from app.repositories.user_repo import UserRepository
 from app.schemas.auth import (
     AuthTokens,
+    GoogleLoginRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
@@ -74,6 +75,26 @@ async def login(
 
     address_attempts.undo(address)
     account_attempts.reset(account_key)
+    return tokens
+
+
+@router.post(
+    "/google",
+    response_model=AuthTokens,
+    summary="Sign in with Google",
+    description=(
+        "Takes the ID token that Google gave to the app, and creates the account the first time. "
+        "Answers 409 when an account has this e-mail but cannot safely be linked to Google."
+    ),
+)
+async def login_with_google(
+    body: GoogleLoginRequest,
+    address: str = Depends(client_address),
+    db: AsyncSession = Depends(get_db),
+) -> AuthTokens:
+    address_attempts.hit(address)
+    tokens = await AuthService(db).login_with_google(body.id_token)
+    address_attempts.undo(address)
     return tokens
 
 

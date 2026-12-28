@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     # Tokens of the former exchange (/auth/token), until the web app stops using it.
     api_token_expire_days: int = Field(default=30, ge=1, le=365)
 
+    # The apps whose Google sign-ins are accepted: web, Android, iOS. None: Google is off.
+    google_client_ids: list[str] = Field(default=[])
+
     # -------------------------------------------------------------------------
     # CORS
     # -------------------------------------------------------------------------

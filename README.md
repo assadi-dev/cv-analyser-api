@@ -58,6 +58,7 @@ The API owns the accounts and the sessions. Every client works the same way:
 |---|---|
 | `POST /register` | Creates an account and signs it in |
 | `POST /login` | Signs in with an e-mail and a password |
+| `POST /google` | Signs in with the ID token Google gave to the app, and creates the account the first time |
 | `POST /refresh` | Trades the refresh token for a new pair |
 | `POST /logout` | Signs this device out |
 | `POST /logout-all` | Signs every device out |
@@ -65,6 +66,16 @@ The API owns the accounts and the sessions. Every client works the same way:
 - Send the access token as `Authorization: Bearer …`. It lasts 15 minutes, and still works until then after a sign-out.
 - A refresh token lasts 30 days and works **once**. Sending a used one closes the session, so a client must never renew twice at the same time.
 - After 5 failed sign-ins on one account in 15 minutes, the API answers 429 and says how long to wait in `retry_after`. The count is kept in memory: it needs a shared store before running several processes.
+
+### Google
+
+Set `GOOGLE_CLIENT_IDS` to the client ids of every app that signs in with Google, as a JSON list: `["….apps.googleusercontent.com"]`. While it is empty, `POST /google` answers 502.
+
+An account is found by its Google id, never by its e-mail alone. When an account already has the e-mail, it is linked only if all of this is true; otherwise the answer is a 409 `GOOGLE_ACCOUNT_NOT_LINKED`:
+
+- Google runs the mailbox: a `gmail.com` address, or the domain of an organisation;
+- the account is not linked to another Google account;
+- it has no password, or its e-mail was verified. Someone could otherwise sign up with the address of another person and keep their password on the account.
 
 `POST /auth/token` is the former exchange, still used by the web app. It trusts its caller about who the user is: **do not expose the API while it exists.**
 

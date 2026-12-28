@@ -7,7 +7,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
-from app.core.exceptions import DuplicateError, InvalidCredentialsError, NotFoundError
+from app.core.exceptions import (
+    DuplicateError,
+    GoogleAccountNotLinkedError,
+    InvalidCredentialsError,
+    NotFoundError,
+)
 from app.core.logging import get_logger
 from app.core.security import hash_password, verify_password
 from app.factory.cv_factory import CVFactory
@@ -15,6 +20,7 @@ from app.factory.preference_factory import PreferenceFactory
 from app.models.user import User
 from app.repositories.user_repo import UserRepository
 from app.schemas.auth import AuthTokens, LoginRequest, RegisterRequest
+from app.services.google_service import GoogleIdentity, read_google_token
 from app.services.session_service import SessionService
 from app.services.upload_servive import UploadService
 
@@ -73,6 +79,65 @@ class AuthService:
             raise InvalidCredentialsError()
 
         return await self.sessions.open(user)
+
+    async def login_with_google(self, id_token: str) -> AuthTokens:
+        """Signs in with a proof from Google, and creates the account the first time."""
+        person = await read_google_token(id_token)
+        user = await self._find_google_user(person) or await self._create_google_user(person)
+        if not user.is_active:
+            raise InvalidCredentialsError()
+        return await self.sessions.open(user)
+
+    async def _find_google_user(self, person: GoogleIdentity) -> User | None:
+        if user := await self.user_repo.get_by_google_id(person.id):
+            return user
+        user = await self.user_repo.get_by_email(person.email)
+        if user is None:
+            return None
+        if not self._can_link(user, person):
+            logger.warning("Google account not linked", extra={"user_id": str(user.id)})
+            raise GoogleAccountNotLinkedError()
+
+        user.auth_provider_id = person.id
+        user.email_verified = True
+        if not user.password:
+            user.auth_provider = "google"
+        logger.info("Google account linked", extra={"user_id": str(user.id)})
+        return user
+
+    @staticmethod
+    def _can_link(user: User, person: GoogleIdentity) -> bool:
+        """
+        The same e-mail is not enough. Someone may have signed up with the address of
+        another person, and would keep their password on the account once linked.
+        Without a password, nobody else can sign in to it.
+        """
+        is_free = user.auth_provider_id is None
+        is_safe = user.email_verified or not user.password
+        return person.owns_email and is_free and is_safe
+
+    async def _create_google_user(self, person: GoogleIdentity) -> User:
+        user = User(
+            email=person.email,
+            email_verified=True,
+            first_name=person.first_name,
+            last_name=person.last_name,
+            avatar_url=person.avatar_url,
+            auth_provider="google",
+            auth_provider_id=person.id,
+        )
+        try:
+            async with self.db.begin_nested():
+                await self.user_repo.create_user(user)
+                self.db.add(PreferenceFactory.generate_model(str(user.id)))
+        except IntegrityError as exc:
+            # Created in the meantime: a double tap, or a sign-up with this address.
+            existing = await self._find_google_user(person)
+            if existing is None:
+                raise DuplicateError(resource="User", field="email") from exc
+            return existing
+        logger.info("User registered with Google", extra={"user_id": str(user.id)})
+        return user
 
     async def remove_user(self, user_id: str) -> None:
         """

@@ -38,12 +38,17 @@ class User(BaseModel):
         String(50),
         nullable=False,
         default="email",
-        comment="Authentication provider: email | google | linkedin",
+        comment="How the account was created: email | google",
     )
 
     password: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
-    auth_provider_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    auth_provider_id: Mapped[str | None] = mapped_column(
+        String(255),
+        unique=True,
+        nullable=True,
+        comment="Id of the linked Google account; an account with a password may have one too",
+    )
 
     # -------------------------------------------------------------------------
     # Profile

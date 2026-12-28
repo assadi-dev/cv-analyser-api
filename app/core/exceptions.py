@@ -165,6 +165,14 @@ class DuplicateError(ConflictError):
         )
 
 
+class GoogleAccountNotLinkedError(ConflictError):
+    """An account has this e-mail, but nothing proves that it belongs to the same person."""
+    error_code = "GOOGLE_ACCOUNT_NOT_LINKED"
+
+    def __init__(self) -> None:
+        super().__init__(detail="An account with this e-mail exists and is not linked to Google")
+
+
 # ---------------------------------------------------------------------------
 # 422 — Unprocessable Entity
 # ---------------------------------------------------------------------------
@@ -239,7 +247,7 @@ class AIProviderError(AppError):
 
 
 class AuthServiceError(AppError):
-    """better-auth service is unavailable."""
+    """The service that proves who someone is cannot be used (Google, better-auth)."""
     status_code = 502
     error_code = "AUTH_SERVICE_ERROR"
 
