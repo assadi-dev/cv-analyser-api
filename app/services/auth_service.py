@@ -57,7 +57,7 @@ class AuthService:
             raise DuplicateError(resource="User", field="email") from exc
         self.db.add(PreferenceFactory.generate_model(str(user.id)))
 
-        tokens = await self.sessions.open(user, inputs.client_id)
+        tokens = await self.sessions.open(user)
         logger.info("User registered", extra={"user_id": str(user.id)})
         return tokens
 
@@ -71,7 +71,7 @@ class AuthService:
         if not user or not known_hash or not is_right or not user.is_active:
             raise InvalidCredentialsError()
 
-        return await self.sessions.open(user, inputs.client_id)
+        return await self.sessions.open(user)
 
     async def remove_user(self, user_id: str) -> None:
         """

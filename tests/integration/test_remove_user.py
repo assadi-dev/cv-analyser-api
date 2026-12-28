@@ -61,7 +61,6 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
     session.add(
         AuthSession(
             user_id=user.id,
-            client="matchcv-web",
             refresh_token_hash="0" * 64,
             expires_at=datetime.now(UTC) + timedelta(days=30),
         )

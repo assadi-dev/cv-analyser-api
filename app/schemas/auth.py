@@ -1,7 +1,6 @@
 """Auth schemas: accounts, sessions, and the former token exchange."""
 
 from datetime import datetime
-from enum import StrEnum
 from typing import Annotated
 
 from pydantic import ConfigDict, EmailStr, Field, SecretStr, StringConstraints, field_validator
@@ -10,21 +9,10 @@ from app.schemas.common import AppBaseModel
 from app.schemas.encryption import DecryptionPayload
 
 
-class ClientId(StrEnum):
-    """
-    The app a session is opened from. Not a protection: anyone can copy it. It
-    tells devices apart.
-    """
-
-    WEB = "matchcv-web"
-    MOBILE = "matchcv-mobile"
-
-
 class Credentials(AppBaseModel):
     # The base model strips every string: a password must be taken as typed.
     model_config = ConfigDict(str_strip_whitespace=False)
 
-    client_id: ClientId
     password: SecretStr = Field(max_length=128)
 
 

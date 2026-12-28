@@ -18,7 +18,7 @@ from app.models.auth_session import AuthSession
 from app.models.user import User
 from app.repositories.auth_session_repo import AuthSessionRepository
 from app.repositories.user_repo import UserRepository
-from app.schemas.auth import AuthTokens, ClientId
+from app.schemas.auth import AuthTokens
 
 logger = get_logger(__name__)
 
@@ -34,9 +34,9 @@ class SessionService:
         self.repo = AuthSessionRepository(db)
         self.user_repo = UserRepository(db)
 
-    async def open(self, user: User, client: ClientId | str) -> AuthTokens:
+    async def open(self, user: User) -> AuthTokens:
         await self.repo.delete_expired_of(user.id)
-        session = AuthSession(id=uuid.uuid4(), user_id=user.id, client=str(client))
+        session = AuthSession(id=uuid.uuid4(), user_id=user.id)
         self.db.add(session)
         return await self._issue(session)
 

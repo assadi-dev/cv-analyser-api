@@ -23,7 +23,6 @@ from app.models import AuthSession, Preference, User
 from app.services.provider_service import ProviderService
 
 PASSWORD = "Bonjour123"
-WEB, MOBILE = "matchcv-web", "matchcv-mobile"
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +50,6 @@ def email() -> str:
 
 def sign_up(http, address, **changes):
     body = {
-        "client_id": WEB,
         "email": address,
         "password": PASSWORD,
         "first_name": "Marie Claire",
@@ -60,8 +58,8 @@ def sign_up(http, address, **changes):
     return http.post("/auth/register", json=body | changes)
 
 
-def sign_in(http, email, password=PASSWORD, client_id=WEB, **more):
-    body = {"client_id": client_id, "email": email, "password": password}
+def sign_in(http, email, password=PASSWORD, **more):
+    body = {"email": email, "password": password}
     return http.post("/auth/login", json=body | more)
 
 
@@ -82,14 +80,9 @@ def code(response) -> tuple[int, str]:
     return response.status_code, response.json()["error"]["code"]
 
 
-async def sessions_of(db_session, email) -> list[str]:
-    result = await db_session.execute(
-        select(AuthSession.client)
-        .join(User)
-        .where(User.email == email)
-        .order_by(AuthSession.client)
-    )
-    return list(result.scalars())
+async def sessions_of(db_session, email) -> int:
+    count = select(func.count(AuthSession.id)).join(User).where(User.email == email)
+    return (await db_session.execute(count)).scalar_one()
 
 
 class TestRegister:
@@ -134,7 +127,7 @@ class TestRegister:
 
     @pytest.mark.parametrize(
         "changes",
-        [{"client_id": "other"}, {"client_id": None}, {"email": "nope"}, {"first_name": " "}],
+        [{"email": "nope"}, {"email": None}, {"first_name": " "}, {"last_name": "x" * 51}],
     )
     async def test_other_bad_fields_are_refused(self, http, email, changes):
         assert code(await sign_up(http, email, **changes)) == (422, "VALIDATION_ERROR")
@@ -146,12 +139,12 @@ class TestRegister:
 
 
 class TestLogin:
-    async def test_opens_a_session_for_the_client(self, http, db_session, email):
+    async def test_opens_a_session_of_its_own(self, http, db_session, email):
         await sign_up(http, email)
-        response = await sign_in(http, f"  {email.upper()} ", client_id=MOBILE)
+        response = await sign_in(http, f"  {email.upper()} ")
         assert response.status_code == 200
         assert (await me(http, response.json()["access_token"])).json()["email"] == email
-        assert await sessions_of(db_session, email) == [MOBILE, WEB]
+        assert await sessions_of(db_session, email) == 2
 
     async def test_a_wrong_password_and_an_unknown_email_look_the_same(self, http, email):
         await sign_up(http, email)
@@ -180,10 +173,6 @@ class TestLogin:
         db_session.expire_all()
         assert code(await sign_in(http, email)) == (401, "INVALID_CREDENTIALS")
         assert code(await renew(http, tokens)) == (401, "INVALID_TOKEN")
-
-    async def test_an_unknown_client_is_refused(self, http, email):
-        await sign_up(http, email)
-        assert code(await sign_in(http, email, client_id="other")) == (422, "VALIDATION_ERROR")
 
 
 class TestAttempts:
@@ -219,16 +208,16 @@ class TestRenewal:
         assert second["refresh_token"] != first["refresh_token"]
         assert (await me(http, second["access_token"])).status_code == 200
         assert (await renew(http, second)).status_code == 200
-        assert await sessions_of(db_session, email) == [WEB]
+        assert await sessions_of(db_session, email) == 1
 
     async def test_a_reused_token_closes_its_session_only(self, http, db_session, email):
         first = (await sign_up(http, email)).json()
-        phone = (await sign_in(http, email, client_id=MOBILE)).json()
+        phone = (await sign_in(http, email)).json()
         second = (await renew(http, first)).json()
 
         assert code(await renew(http, first)) == (401, "INVALID_TOKEN")
         assert code(await renew(http, second)) == (401, "INVALID_TOKEN")
-        assert await sessions_of(db_session, email) == [MOBILE]
+        assert await sessions_of(db_session, email) == 1
         assert (await renew(http, phone)).status_code == 200
 
     async def test_the_token_itself_is_not_in_the_database(self, http, db_session, email):
@@ -259,7 +248,7 @@ class TestRenewal:
 class TestLogout:
     async def test_signs_one_device_out(self, http, db_session, email):
         web = (await sign_up(http, email)).json()
-        phone = (await sign_in(http, email, client_id=MOBILE)).json()
+        phone = (await sign_in(http, email)).json()
 
         for _ in range(2):  # Twice is fine.
             response = await http.post("/auth/logout", json={"refresh_token": web["refresh_token"]})
@@ -269,7 +258,7 @@ class TestLogout:
 
     async def test_signs_every_device_out(self, http, db_session, email):
         web = (await sign_up(http, email)).json()
-        phone = (await sign_in(http, email, client_id=MOBILE)).json()
+        phone = (await sign_in(http, email)).json()
         other = f"other-{email}"
         await sign_up(http, other)
 
@@ -277,7 +266,7 @@ class TestLogout:
         assert (await http.post("/auth/logout-all", headers=headers)).status_code == 204
         for tokens in (web, phone):
             assert code(await renew(http, tokens)) == (401, "INVALID_TOKEN")
-        assert await sessions_of(db_session, other) == [WEB]
+        assert await sessions_of(db_session, other) == 1
 
     async def test_all_devices_need_a_token(self, http):
         assert code(await http.post("/auth/logout-all")) == (401, "UNAUTHORIZED")
@@ -321,7 +310,7 @@ async def test_two_renewals_at_once_never_both_succeed():
         async with AsyncSession(engine, expire_on_commit=False) as db:
             db.add(user)
             await db.flush()
-            tokens = await SessionService(db).open(user, WEB)
+            tokens = await SessionService(db).open(user)
 
         async def attempt():
             async with AsyncSession(engine, expire_on_commit=False) as db:

@@ -21,13 +21,10 @@ class AuthSession(BaseModel):
         nullable=False,
         index=True,
     )
-    client: Mapped[str] = mapped_column(
-        String(50), nullable=False, comment="matchcv-web | matchcv-mobile"
-    )
     refresh_token_hash: Mapped[str] = mapped_column(
         String(64), nullable=False, comment="SHA-256 of the only refresh token still valid"
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     def __repr__(self) -> str:
-        return f"<AuthSession user_id={self.user_id} client={self.client}>"
+        return f"<AuthSession id={self.id} user_id={self.user_id}>"
