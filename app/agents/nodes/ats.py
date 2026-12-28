@@ -11,6 +11,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 
+from app.agents.nodes.ats_noise import NOISE
 from app.agents.state import AnalyseState
 from app.core.logging import get_logger
 
@@ -79,6 +80,9 @@ SHORT_TECH_TOKENS: frozenset[str] = frozenset({
 
 MIN_TOKEN_LENGTH = 3
 
+# "concevez", "deployez": a verb addressed to the reader. No skill ends that way.
+VERB_ENDING = "ez"
+
 # Words start with a letter, then allow the punctuation found in tech terms
 # ("node.js", "c++", "c#", "ci-cd", "scikit-learn").
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9+#._-]*")
@@ -122,6 +126,7 @@ def tokenize(text: str) -> list[str]:
 
     - Lowercases and folds accents
     - Keeps tech punctuation inside tokens, trims it at the edges
+    - Drops the words of a job ad that name no skill (verbs, durations, towns)
     - Drops stopwords and tokens shorter than MIN_TOKEN_LENGTH,
       except known short tech terms (js, ci, ux, c++, ...)
 
@@ -136,7 +141,7 @@ def tokenize(text: str) -> list[str]:
     tokens: list[str] = []
     for raw in _TOKEN_RE.findall(normalized):
         token = raw.strip(_EDGE_CHARS)
-        if not token or token in STOPWORDS:
+        if not token or token in STOPWORDS or token in NOISE or token.endswith(VERB_ENDING):
             continue
         if len(token) < MIN_TOKEN_LENGTH and token not in SHORT_TECH_TOKENS:
             continue

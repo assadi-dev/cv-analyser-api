@@ -137,3 +137,62 @@ class TestComputeATSScore:
     def test_score_is_integer(self):
         score, _, _ = compute_ats_score(["python", "java"], ["python", "django"])
         assert isinstance(score, int)
+
+
+# The application's example offer (its analyser/_lib/example-offer.ts).
+EXAMPLE_OFFER = """Développeur backend Python, Nantes
+
+Vous concevez nos API avec FastAPI et PostgreSQL, fiabilisez les traitements avec Airflow et déployez sur Kubernetes.
+
+5 ans de Python, Docker, tests automatisés. Kafka apprécié."""
+
+FRONT_OFFER = """Développeur Front-End React — CDI à Lyon
+Au sein de l'équipe, vous développerez des interfaces avec React, TypeScript et Vue.js.
+Concevoir des composants accessibles, participer aux revues de code.
+3 années d'expérience minimum, idéalement en SaaS. La maîtrise de Figma serait un atout.
+Télétravail possible, bureaux à Villeurbanne."""
+
+DATA_OFFER = """Data Analyst (H/F) - Bordeaux ou Toulouse
+Nous recherchons une personne pour analyser les données de vente.
+Vous maîtrisez SQL, Power BI et Excel ; Python est un plus, Tableau souhaité.
+Poste en CDD de 18 mois. Une première expérience de 2 ans est exigée."""
+
+OPS_OFFER = """Ingénieur DevOps à Aix-en-Provence / Marseille
+Vos missions : assurer la disponibilité, automatiser les déploiements avec Terraform et Ansible,
+contribuer à la supervision (Grafana, Prometheus). Linux et AWS requis. Anglais courant apprécié.
+Nous concevons et maintenons une plateforme CI/CD."""
+
+
+@pytest.mark.parametrize(
+    ("offer", "noise", "skills"),
+    [
+        (
+            EXAMPLE_OFFER,
+            {"ans", "apprecie", "concevez", "deployez", "fiabilisez", "nantes"},
+            {"python", "fastapi", "postgresql", "docker", "kubernetes", "airflow", "kafka"},
+        ),
+        (
+            FRONT_OFFER,
+            {"lyon", "villeurbanne", "developperez", "concevoir", "participer", "minimum",
+             "idealement", "atout", "serait", "cdi", "teletravail", "maitrise", "bureaux"},
+            {"react", "typescript", "vue.js", "composants", "accessibles", "code", "saas", "figma"},
+        ),
+        (
+            DATA_OFFER,
+            {"bordeaux", "toulouse", "ans", "maitrisez", "souhaite", "exigee", "cdd", "personne"},
+            {"data", "analyst", "donnees", "sql", "power", "excel", "python", "tableau"},
+        ),
+        (
+            OPS_OFFER,
+            {"aix-en-provence", "marseille", "assurer", "contribuer", "concevons", "maintenons",
+             "requis", "apprecie", "courant"},
+            {"devops", "terraform", "ansible", "grafana", "prometheus", "linux", "aws", "anglais",
+             "supervision", "deploiements"},
+        ),
+    ],
+    ids=["example", "front", "data", "ops"],
+)
+def test_a_french_offer_asks_for_skills_only(offer, noise, skills):
+    keywords = set(extract_keywords(offer))
+    assert not noise & keywords
+    assert skills <= keywords
