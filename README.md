@@ -11,46 +11,48 @@ AI-powered personal job application tracker — FastAPI backend.
 
 ## Prerequisites
 
-This project requires **Tesseract OCR** for text extraction from images/PDFs. Follow the instructions for your OS:
+| Tool | Why |
+|---|---|
+| Python 3.12 or later, and [uv](https://docs.astral.sh/uv/) | The API and its dependencies |
+| PostgreSQL 14 or later | The data |
+| Tesseract OCR with the French and English languages | Scanned CVs |
+| [Ollama](https://ollama.com) (optional) | An AI service on your own machine, with no key |
 
-### Windows
-1. Download the installer from [UB Mannheim](https://github.com/UB-Mannheim/tesseract/wiki).
-2. Install it (default path is usually `C:\Program Files\Tesseract-OCR`).
-3. Add the installation folder to your system **PATH** environment variable.
+Tesseract, languages included:
 
-### Linux
-- **Ubuntu/Debian**:
-  ```bash
-  sudo apt update
-  sudo apt install tesseract-ocr libtesseract-dev
-  ```
-- **Arch Linux**:
-  ```bash
-  sudo pacman -S tesseract
-  ```
+| System | Command |
+|---|---|
+| macOS | `brew install tesseract tesseract-lang` |
+| Ubuntu, Debian | `sudo apt install tesseract-ocr tesseract-ocr-fra` |
+| Arch Linux | `sudo pacman -S tesseract tesseract-data-fra tesseract-data-eng` |
+| Windows | [UB Mannheim installer](https://github.com/UB-Mannheim/tesseract/wiki): select French, then add the folder to `PATH` |
 
-### macOS
-```bash
-brew install tesseract
-```
+`tesseract --list-langs` must show `fra` and `eng`.
+
+For Ollama, install it and download a model, for example `ollama pull gemma4:e4b-mlx` on an Apple Silicon Mac. Any chat model works. Each user chooses the service and the model in the settings of the application; the other services (OpenAI, Anthropic, Mistral, Groq, OpenRouter, custom) need only their key there.
 
 ## Setup
 
 ```bash
-# Install dependencies
-pip install -e ".[dev]"
+# 1. The database (the web app can use the same one)
+createdb cv-analyser
 
-# Copy and configure environment
+# 2. Dependencies, in .venv
+uv sync
+
+# 3. Configuration: set DATABASE_URL and SECRET_KEY at least
 cp .env.example .env
 
-# Run migrations
-alembic upgrade head
+# 4. Tables
+uv run alembic upgrade head
 
-# Start server
-uvicorn app.main:app --reload --port 8000
+# 5. Server, on http://localhost:8000
+uv run uvicorn app.main:app --reload --port 8000
 ```
 
-With the web app next to this repository, `npm run dev:all` run from it applies the migrations of both sides and starts both servers. The API logs a `CRITICAL` line at startup when its database is behind the code.
+Every setting is described in `.env.example`.
+
+The API serves no page of its own: the web app is `cv-analyser-app`. Clone it next to this folder and follow its README. `npm run dev:all`, run from it, then applies the migrations of both sides and starts both servers. The API logs a `CRITICAL` line at startup when its database is behind the code.
 
 ## Authentication
 
@@ -90,14 +92,14 @@ A new account has no AI service: it stays empty until the user chooses one, in d
 
 ## Run tests
 ```bash
-pytest tests/unit/ -v
-pytest tests/ -v --cov=app
+uv run pytest tests/unit/ -v
+uv run pytest --cov=app          # the integration tests use a database named <yours>_test
 ```
 
 ## Generate migration
 ```bash
-alembic revision --autogenerate -m "description"
-alembic upgrade head
+uv run alembic revision --autogenerate -m "description"
+uv run alembic upgrade head
 ```
 
 ## API Docs
@@ -106,14 +108,13 @@ Available at `http://localhost:8000/docs` (development only)
 ## Project Structure
 
 ```
-job-optimizer-api/
+cv-analyser-api/
 ├── app/
 │   ├── agents/        # LangGraph pipeline (state, nodes, graph)
 │   ├── api/           # FastAPI routers
-│   │   └── v1/        # API Version 1 endpoints (auth, candidate, etc.)
+│   │   └── v1/        # API Version 1 endpoints (auth, analyses, CVs, candidatures, etc.)
 │   ├── core/          # Config, DB, security, logging, exceptions
 │   ├── factory/       # Service & Agent factories
-│   ├── middleware/    # Custom FastAPI middlewares
 │   ├── models/        # SQLAlchemy ORM models
 │   ├── repositories/  # Data access layer (async repositories)
 │   ├── schemas/       # Pydantic request/response schemas

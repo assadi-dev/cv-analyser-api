@@ -31,12 +31,6 @@ class Settings(BaseSettings):
     )
 
     # -------------------------------------------------------------------------
-    # Server
-    # -------------------------------------------------------------------------
-    host: str = Field(default="0.0.0.0")
-    port: int = Field(default=8000, ge=1, le=65535)
-
-    # -------------------------------------------------------------------------
     # Database
     # -------------------------------------------------------------------------
     database_url: str = Field(
@@ -120,7 +114,6 @@ class Settings(BaseSettings):
     # Allowed CV extensions
     # -------------------------------------------------------------------------
     allowed_cv_extensions: list[str] = Field(default=[".pdf", ".docx", ".txt"])
-    allowed_cv_mime_types: list[str] = Field(default=["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"])
 
     # -------------------------------------------------------------------------
     # OCR
