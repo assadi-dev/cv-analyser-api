@@ -148,13 +148,12 @@ async def analyse_temporary_task(
 
     With a `candidature`, the analysis is recorded on it (and replaces the one
     it pointed at before). Without, it stays standalone. `cv_id` is the stored
-    CV the text came from, recorded on the analysis; it only applies with a
-    candidature, the standalone pipeline does not keep one.
+    CV the text came from, recorded on the analysis in both cases.
     """
     service = AnalyseService(db)
     try:
         if candidature is None:
-            events = service.run_stream_anonymous(user_id=user_id, request=request)
+            events = service.run_stream_anonymous(user_id=user_id, request=request, cv_id=cv_id)
         else:
             events = service.run_stream_candidature(
                 user_id=user_id,

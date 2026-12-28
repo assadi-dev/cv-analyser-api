@@ -103,7 +103,9 @@ class AnalyseService:
         ):
             yield event
 
-    async def run_stream_anonymous(self, *, user_id: uuid.UUID, request: AnalyseRequestTemporary) -> AsyncGenerator[dict[str, Any], None]:
+    async def run_stream_anonymous(
+        self, *, user_id: uuid.UUID, request: AnalyseRequestTemporary, cv_id: uuid.UUID | None = None
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """
         Executes the LangGraph pipeline and yields SSE events.
 
@@ -115,6 +117,8 @@ class AnalyseService:
         Args:
             user_id:      Authenticated user's UUID.
             request:      Analysis request body.
+            cv_id:        The stored CV the text came from, already checked as
+                          the user's. None when a file was sent.
 
         Yields:
             SSE event dicts (progress, result, done, error).
@@ -125,6 +129,7 @@ class AnalyseService:
         async for event in self._run(
             user_id=user_id,
             cv_text=request.cv_text,
+            cv_id=cv_id,
             job_description=request.job_description,
         ):
             yield event
