@@ -382,3 +382,13 @@ class TestUnreadableCv:
     def test_it_stays_an_unprocessable_error(self):
         assert issubclass(CVTextUnreadableError, UnprocessableError)
         assert UnprocessableError.error_code == "UNPROCESSABLE"
+
+
+def test_the_analysis_route_is_the_one_that_checks_the_cv_owner():
+    """The JSON route that took anyone's cv_id is gone: the address is the multipart one."""
+    from app.main import app
+
+    paths = app.openapi()["paths"]
+    body = paths["/api/v1/analyses/stream"]["post"]["requestBody"]["content"]
+    assert list(body) == ["multipart/form-data"]
+    assert "/api/v1/analyses/temporary/stream" not in paths

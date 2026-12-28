@@ -21,10 +21,8 @@ from app.core.logging import get_logger
 from app.models.analyse import Analyse
 from app.models.candidature import Candidature
 from app.repositories.analyse_repo import AnalyseRepository
-from app.repositories.cv_repo import CVRepository
 from app.repositories.user_repo import UserRepository
 from app.schemas.analyse import AnalyseRequest
-from app.services.cv_parser_services import CVParserService
 from app.services.provider_service import ProviderService
 from app.services.token_usage_service import TokenUsageTracker
 
@@ -61,42 +59,24 @@ class AnalyseService:
         Executes the LangGraph pipeline and yields SSE events.
 
         Flow:
-        1. Resolve CV text (from request or stored file)
-        2. Create the Analyse row and run the graph (see _run)
-        3. Persist the results, attach them to the candidature
-        4. Yield final "done" event with analyse_id
+        1. Create the Analyse row and run the graph (see _run)
+        2. Persist the results, attach them to the candidature
+        3. Yield final "done" event with analyse_id
 
         Args:
             user_id:      Authenticated user's UUID.
             candidature:  The candidature being analysed, or None for a
                           standalone analysis.
-            request:      Analysis request body.
+            request:      The offer and the CV text. The route read that text
+                          and checked that the CV is the user's.
 
         Yields:
             SSE event dicts (progress, result, done, error), each carrying
             analyse_id.
         """
-        # ---------------------------------------------------------------
-        # Step 1 — Resolve CV text
-        # ---------------------------------------------------------------
-        cv_text = request.cv_text
-
-        if not cv_text and request.cv_id:
-            cv_repo = CVRepository(self.db)
-            cv = await cv_repo.get_by_id(request.cv_id)
-            if cv:
-                cv_text = CVParserService.parse_file(cv.file_path)
-
-        if not cv_text:
-            # Fall back to user's default CV
-            cv_repo = CVRepository(self.db)
-            default_cv = await cv_repo.get_default_for_user(user_id)
-            if default_cv:
-                cv_text = CVParserService.parse_file(default_cv.file_path)
-
         async for event in self._run(
             user_id=user_id,
-            cv_text=cv_text or "",
+            cv_text=request.cv_text or "",
             cv_id=request.cv_id,
             job_description=request.job_description,
             candidature=candidature,

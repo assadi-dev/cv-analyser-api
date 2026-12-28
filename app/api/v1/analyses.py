@@ -34,80 +34,6 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/analyses", tags=["Analyses"])
 
 
-@router.post(
-    "/stream",
-    summary="Start an AI analysis with SSE real-time streaming",
-    description=(
-        "Starts the LangGraph analysis pipeline and streams events in real time "
-        "using Server-Sent Events (SSE). "
-        "Events: progress → result → done (or error on failure). "
-        "An `error` with the code AI_PROVIDER_ERROR also carries `cause`, `provider` "
-        "and `step`: why the AI service could not be used, and where it stopped."
-    ),
-    response_class=StreamingResponse,
-)
-async def stream_analyse(
-    body: AnalyseRequest,
-    user_id: str = Depends(get_current_user_id),
-    db: AsyncSession = Depends(get_db),
-) -> StreamingResponse:
-    """
-    SSE streaming endpoint for AI analysis.
-
-    The client should open this with an EventSource or fetch + ReadableStream.
-    Each event is a JSON-encoded line: data: {...}\\n\\n
-    """
-    # Verify candidature ownership — only when one is attached. Without it the
-    # analysis is standalone, and ownership rests on Analyse.user_id.
-    candidature = None
-    if body.candidature_id is not None:
-        cand_repo = CandidatureRepository(db)
-        candidature = await cand_repo.get_by_user_and_id(
-            uuid.UUID(user_id), body.candidature_id
-        )
-        if candidature is None:
-            raise NotFoundError(
-                resource="Candidature", resource_id=str(body.candidature_id)
-            )
-
-    service = AnalyseService(db)
-
-    async def event_generator() -> AsyncGenerator[str, None]:
-        try:
-            async for event in service.run_stream_candidature(
-                user_id=uuid.UUID(user_id),
-                candidature=candidature,
-                request=body,
-            ):
-                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-        except Exception as exc:
-            logger.error(
-                "SSE stream error",
-                exc_info=exc,
-                extra={
-                    "user_id": user_id,
-                    "candidature_id": str(body.candidature_id)
-                    if body.candidature_id
-                    else None,
-                },
-            )
-            error_event = {
-                "type": "error",
-                "message": "Analysis failed. Please try again.",
-                "error_code": "ANALYSIS_FAILED",
-            }
-            yield f"data: {json.dumps(error_event)}\n\n"
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",  # Disable Nginx buffering
-        },
-    )
-
-
 @router.get(
     "/{analyse_id}",
     response_model=AnalyseResponse,
@@ -188,9 +114,9 @@ async def analyse_temporary_task(
 
 
 @router.post(
-    "/temporary/stream",
+    "/stream",
     response_class=StreamingResponse,
-    summary="Start a temporary AI analysis with SSE real-time streaming",
+    summary="Start an AI analysis with SSE real-time streaming",
 )
 async def stream_analyse_temporary(
     job_description: Annotated[str, Form(min_length=10, description="Raw job offer text")],
@@ -210,7 +136,7 @@ async def stream_analyse_temporary(
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
     """
-    SSE streaming endpoint for temporary users.
+    SSE streaming endpoint of an analysis, with or without a candidature.
 
     Expects multipart/form-data — `job_description` as a text field and
     `cv_file` as a file upload. Sending a JSON body yields a 422.

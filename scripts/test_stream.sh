@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Test manuel de POST /api/v1/analyses/temporary/stream (SSE).
+# Test manuel de POST /api/v1/analyses/stream (SSE).
 # Remplace Insomnia, qui envoie du JSON alors que l'endpoint attend du multipart/form-data.
 #
 # Usage :
@@ -68,7 +68,7 @@ case "$(printf '%s' "$CV_FILE" | tr '[:upper:]' '[:lower:]')" in
   *)      MIME="application/octet-stream" ;;
 esac
 
-echo "→ POST $API_URL/api/v1/analyses/temporary/stream" >&2
+echo "→ POST $API_URL/api/v1/analyses/stream" >&2
 echo "  cv_file        = $CV_FILE ($MIME)" >&2
 echo "  job_description= $JOB_FILE ($(wc -c < "$JOB_FILE" | tr -d ' ') octets)" >&2
 echo >&2
@@ -77,7 +77,7 @@ echo >&2
 # -F "champ=<fichier" : envoie le CONTENU du fichier comme valeur texte du champ.
 # -F "champ=@fichier" : envoie le fichier comme upload.
 curl -sN --max-time 300 \
-  -X POST "$API_URL/api/v1/analyses/temporary/stream" \
+  -X POST "$API_URL/api/v1/analyses/stream" \
   -H "Authorization: Bearer $API_TOKEN" \
   -F "job_description=<$JOB_FILE" \
   -F "cv_file=@$CV_FILE;type=$MIME" \
