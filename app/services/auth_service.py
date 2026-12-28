@@ -48,6 +48,7 @@ class AuthService:
             password=password,
             first_name=inputs.first_name,
             last_name=inputs.last_name,
+            professional_title=inputs.professional_title or None,
             auth_provider="email",
         )
         try:

@@ -27,6 +27,9 @@ class RegisterRequest(Credentials):
     ]
     first_name: Name
     last_name: Name
+    professional_title: Annotated[
+        str, StringConstraints(strip_whitespace=True, max_length=200)
+    ] | None = None
 
     @field_validator("password")
     @classmethod

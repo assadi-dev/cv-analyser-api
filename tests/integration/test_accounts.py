@@ -127,10 +127,25 @@ class TestRegister:
 
     @pytest.mark.parametrize(
         "changes",
-        [{"email": "nope"}, {"email": None}, {"first_name": " "}, {"last_name": "x" * 51}],
+        [
+            {"email": "nope"},
+            {"email": None},
+            {"first_name": " "},
+            {"last_name": "x" * 51},
+            {"professional_title": "x" * 201},
+        ],
     )
     async def test_other_bad_fields_are_refused(self, http, email, changes):
         assert code(await sign_up(http, email, **changes)) == (422, "VALIDATION_ERROR")
+
+    @pytest.mark.parametrize(
+        ("typed", "saved"),
+        [("  Développeuse Full Stack ", "Développeuse Full Stack"), ("  ", None), (None, None)],
+    )
+    async def test_the_professional_title_is_optional(self, http, email, typed, saved):
+        tokens = (await sign_up(http, email, professional_title=typed)).json()
+        profile = (await me(http, tokens["access_token"])).json()
+        assert profile["professional_title"] == saved
 
     async def test_nobody_verifies_their_own_email(self, http, db_session, email):
         await sign_up(http, email, email_verified=True, auth_provider="google")
