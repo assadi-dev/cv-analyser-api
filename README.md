@@ -50,6 +50,25 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
+## Authentication
+
+The API owns the accounts and the sessions. Every client works the same way:
+
+| Route (`/api/v1/auth`) | What it does |
+|---|---|
+| `POST /register` | Creates an account and signs it in |
+| `POST /login` | Signs in with an e-mail and a password |
+| `POST /refresh` | Trades the refresh token for a new pair |
+| `POST /logout` | Signs this device out |
+| `POST /logout-all` | Signs every device out |
+
+- `register` and `login` need a `client_id`: `matchcv-web` or `matchcv-mobile`.
+- Send the access token as `Authorization: Bearer …`. It lasts 15 minutes, and still works until then after a sign-out.
+- A refresh token lasts 30 days and works **once**. Sending a used one closes the session, so a client must never renew twice at the same time.
+- After 5 failed sign-ins on one account in 15 minutes, the API answers 429 and says how long to wait in `retry_after`. The count is kept in memory: it needs a shared store before running several processes.
+
+`POST /auth/token` is the former exchange, still used by the web app. It trusts its caller about who the user is: **do not expose the API while it exists.**
+
 ## Run tests
 ```bash
 pytest tests/unit/ -v

@@ -77,6 +77,15 @@ class UnauthorizedError(AppError):
         super().__init__(detail=detail)
 
 
+class InvalidCredentialsError(AppError):
+    """Wrong password or unknown e-mail: the answer never says which one."""
+    status_code = 401
+    error_code = "INVALID_CREDENTIALS"
+
+    def __init__(self) -> None:
+        super().__init__(detail="Invalid email or password")
+
+
 class InvalidTokenError(AppError):
     """JWT token is malformed, tampered, or has wrong type."""
     status_code = 401
@@ -173,8 +182,15 @@ class RateLimitError(AppError):
     status_code = 429
     error_code = "RATE_LIMIT_EXCEEDED"
 
-    def __init__(self, detail: str = "Too many requests. Please try again later.") -> None:
-        super().__init__(detail=detail)
+    def __init__(
+        self,
+        detail: str = "Too many requests. Please try again later.",
+        retry_after: int | None = None,
+    ) -> None:
+        super().__init__(
+            detail=detail,
+            context={"retry_after": retry_after} if retry_after is not None else None,
+        )
 
 
 # ---------------------------------------------------------------------------

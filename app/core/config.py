@@ -55,9 +55,10 @@ class Settings(BaseSettings):
         description="HMAC secret key for signing API tokens",
     )
     algorithm: str = Field(default="HS256")
+    access_token_expire_minutes: int = Field(default=15, ge=1, le=60)
+    refresh_token_expire_days: int = Field(default=30, ge=1, le=365)
+    # Tokens of the former exchange (/auth/token), until the web app stops using it.
     api_token_expire_days: int = Field(default=30, ge=1, le=365)
-
-
 
     # -------------------------------------------------------------------------
     # CORS

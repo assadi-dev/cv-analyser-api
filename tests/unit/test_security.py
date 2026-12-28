@@ -8,8 +8,8 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
+import jwt
 import pytest
-from jose import jwt
 
 from app.core.exceptions import ExpiredTokenError, InvalidTokenError
 from app.core.security import create_api_token, decode_api_token
@@ -68,7 +68,7 @@ class TestDecodeAPIToken:
             "exp": datetime.now(timezone.utc) + timedelta(days=30),
         }
         # Sign with wrong key
-        bad_token = jwt.encode(payload, "wrong-secret-key", algorithm=settings.algorithm)
+        bad_token = jwt.encode(payload, "wrong-secret-key-of-32-characters-at-least", algorithm=settings.algorithm)
         with pytest.raises(InvalidTokenError):
             decode_api_token(bad_token)
 

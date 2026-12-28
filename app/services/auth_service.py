@@ -1,72 +1,77 @@
+"""Accounts: sign-up, sign-in and removal."""
 
-
-
-
+import secrets
 import uuid
 
-from app.services.upload_servive import UploadService
-from app.factory.cv_factory import CVFactory
-from app.factory.user_factory import UserFactory
-from app.repositories.preference_repo import PreferenceRepository
-from app.models import Preference
-from app.core.security import create_api_token,verify_password,hash_password
-from app.schemas.auth import LoginResponse
-from app.schemas.auth import LoginRequest
-from app.core.logging import get_logger
-from app.repositories.user_repo import UserRepository
-from app.models.user import User
-from app.schemas.auth import RegisterRequest
-from app.services.auth_validation import validate_auth_provider_fields
-from fastapi.exceptions import HTTPException
-from app.core.exceptions import BadRequestError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
+from app.core.exceptions import DuplicateError, InvalidCredentialsError, NotFoundError
+from app.core.logging import get_logger
+from app.core.security import hash_password, verify_password
+from app.factory.cv_factory import CVFactory
+from app.factory.preference_factory import PreferenceFactory
+from app.models.user import User
+from app.repositories.user_repo import UserRepository
+from app.schemas.auth import AuthTokens, LoginRequest, RegisterRequest
+from app.services.session_service import SessionService
+from app.services.upload_servive import UploadService
 
 logger = get_logger(__name__)
+
+# Checked when there is no password to check, so that an unknown e-mail takes as
+# long to refuse as a wrong password.
+_NO_PASSWORD = hash_password(secrets.token_urlsafe())
 
 
 class AuthService:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.user_repo = UserRepository(db)
-        self.preference_repo = PreferenceRepository(db)
+        self.sessions = SessionService(db)
         self.upload_service = UploadService()
 
+    async def register(self, inputs: RegisterRequest) -> AuthTokens:
+        """
+        Creates an account and signs it in.
 
-    async def register_user(self, inputs: RegisterRequest) -> User:
+        A known e-mail is always refused, even without a password: nothing proves
+        yet that this person owns the address, so they cannot take the account over.
         """
-        Register a new user.
-        """
+        if await self.user_repo.get_by_email(inputs.email):
+            raise DuplicateError(resource="User", field="email")
+
+        password = await run_in_threadpool(hash_password, inputs.password.get_secret_value())
+        user = User(
+            email=inputs.email,
+            password=password,
+            first_name=inputs.first_name,
+            last_name=inputs.last_name,
+            auth_provider="email",
+        )
+        try:
+            await self.user_repo.create_user(user)
+        except IntegrityError as exc:
+            # Someone else took the address in the meantime.
+            raise DuplicateError(resource="User", field="email") from exc
+        self.db.add(PreferenceFactory.generate_model(str(user.id)))
+
+        tokens = await self.sessions.open(user, inputs.client_id)
+        logger.info("User registered", extra={"user_id": str(user.id)})
+        return tokens
+
+    async def login(self, inputs: LoginRequest) -> AuthTokens:
         user = await self.user_repo.get_by_email(inputs.email)
-        if user:
-            raise HTTPException(status_code=400, detail="User already exists")
+        known_hash = user.password if user else None
 
-        validate_auth_provider_fields(inputs)
-        hashed_password = hash_password(inputs.password)
-        inputs.password = hashed_password
-    
-        user = UserFactory.register_request_to_model(inputs)
-        user = await self.user_repo.create_user(user)
-        await self.preference_repo.create_settings(str(user.id))
-        return user
+        is_right = await run_in_threadpool(
+            verify_password, inputs.password.get_secret_value(), known_hash or _NO_PASSWORD
+        )
+        if not user or not known_hash or not is_right or not user.is_active:
+            raise InvalidCredentialsError()
 
-
-
-    async def login_user(self, inputs: LoginRequest) -> User:
-        """
-        Login a user.
-        """
-        user = await self.user_repo.get_by_email(inputs.email)
-        if not user:
-            raise HTTPException(status_code=404, detail="User not found")
-
-        if inputs.auth_provider == "email":
-            if not verify_password(inputs.password, user.password):
-                raise HTTPException(status_code=401, detail="Invalid credentials")
-
-        api_token = create_api_token(str(user.id))
-
-        return  user
+        return await self.sessions.open(user, inputs.client_id)
 
     async def remove_user(self, user_id: str) -> None:
         """
@@ -87,7 +92,6 @@ class AuthService:
         user = await self.user_repo.get_user_by_id(uid)
         if not user:
             # Should not happen as it is called behind auth, but better be safe
-            from app.core.exceptions import NotFoundError
             raise NotFoundError(resource="User", resource_id=user_id)
 
         await self.user_repo.delete_user(user)

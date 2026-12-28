@@ -23,8 +23,8 @@ dependencies = [
     "pydantic>=2.7.0",
     "pydantic-settings>=2.3.0",
     # Auth
-    "python-jose[cryptography]>=3.3.0",
-    "passlib[bcrypt]>=1.7.4",
+    "pyjwt>=2.10.0",
+    "pwdlib[argon2]>=0.3.0",
     "httpx>=0.27.0",
     # AI Agents
     "langgraph>=0.2.0",
@@ -45,7 +45,6 @@ dependencies = [
     # Utilities
     "python-slugify>=8.0.0",
     "cryptography>=42.0.0",
-    "bcrypt>=5.0.0",
     "pillow>=12.2.0",
 ]
 

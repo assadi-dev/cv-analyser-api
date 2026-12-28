@@ -5,6 +5,7 @@ Import all models here so Alembic can discover them.
 """
 
 from app.models.analyse import Analyse
+from app.models.auth_session import AuthSession
 from app.models.candidature import Candidature
 from app.models.candidature_status_event import CandidatureStatusEvent
 from app.models.chat_conversation import ChatConversation
@@ -28,4 +29,5 @@ __all__ = [
     "Kanban",
     "CandidatureStatusEvent",
     "Goal",
+    "AuthSession",
 ]

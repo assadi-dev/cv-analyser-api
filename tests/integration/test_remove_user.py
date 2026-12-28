@@ -13,6 +13,7 @@ table is added: it forces whoever adds it to decide how it is cleaned up.
 """
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from app.core.exceptions import BadRequestError, NotFoundError
 from app.models import (
     CV,
     Analyse,
+    AuthSession,
     Candidature,
     CandidatureStatusEvent,
     ChatConversation,
@@ -56,6 +58,14 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
     """
     session.add(Preference(user_id=user.id))
     session.add(Goal(user_id=user.id, applications_target=4, period="week", score_target=80))
+    session.add(
+        AuthSession(
+            user_id=user.id,
+            client="matchcv-web",
+            refresh_token_hash="0" * 64,
+            expires_at=datetime.now(UTC) + timedelta(days=30),
+        )
+    )
 
     cv_folder = upload_root / str(user.id) / settings.cv_dir
     cv_folder.mkdir(parents=True)
@@ -162,6 +172,7 @@ async def rows_of(session, user_id: uuid.UUID) -> dict[str, int]:
             session, CandidatureStatusEvent, CandidatureStatusEvent.user_id == user_id
         ),
         "goals": await count(session, Goal, Goal.user_id == user_id),
+        "auth_sessions": await count(session, AuthSession, AuthSession.user_id == user_id),
     }
 
 
@@ -193,6 +204,7 @@ class TestRemoveUser:
             "kanban": 0,
             "candidature_status_events": 0,
             "goals": 0,
+            "auth_sessions": 0,
         }
 
     async def test_removes_the_uploaded_files(
@@ -294,5 +306,6 @@ def test_every_table_is_covered():
         "kanban",
         "candidature_status_events",
         "goals",
+        "auth_sessions",
     }
     assert set(Base.metadata.tables) == covered

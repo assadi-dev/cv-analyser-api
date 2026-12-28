@@ -1,66 +1,116 @@
 """
-Auth router — token exchange endpoint.
+Auth router: accounts and sessions, for the web app and a mobile app alike.
 
-This is the ONLY bridge between better-auth (Next.js) and FastAPI.
-After the exchange, FastAPI operates fully autonomously with its own JWT.
+`/auth/token` is the former exchange with better-auth. It trusts whoever calls it
+about who the user is: it must go before the API is reachable from outside.
 """
 
-from app.repositories.preference_repo import PreferenceRepository
-from app.factory.user_factory import UserFactory
-from datetime import datetime
-from app.services.encryption_serrvice import EncryptionService
-from app.factory import user_factory
-from app.factory.token_response_factory import TokenResponseFactory
-from app.core.security import get_jwt_payload
-from app.schemas.auth import LoginRequest
-from app.services.auth_service import AuthService
-from fastapi.exceptions import HTTPException
-from fastapi import APIRouter, Depends
+import uuid
+
+from fastapi import APIRouter, Depends, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import settings
 from app.core.database import get_db
+from app.core.dependencies import get_current_user_id
 from app.core.logging import get_logger
-from app.core.security import create_api_token, verify_better_auth_session
+from app.core.rate_limit import AttemptLimiter
+from app.factory.token_response_factory import TokenResponseFactory
+from app.factory.user_factory import UserFactory
+from app.repositories.preference_repo import PreferenceRepository
 from app.repositories.user_repo import UserRepository
-from app.schemas.auth import RegisterRequest, TokenExchangeRequest, TokenResponse
-from app.models.user import User
+from app.schemas.auth import (
+    AuthTokens,
+    LoginRequest,
+    RefreshTokenRequest,
+    RegisterRequest,
+    TokenExchangeRequest,
+    TokenResponse,
+)
+from app.services.auth_service import AuthService
+from app.services.encryption_serrvice import EncryptionService
+from app.services.session_service import SessionService
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
-@router.post("/register",response_model=TokenResponse,summary="Register a new user")
+_WINDOW_SECONDS = 15 * 60
+# One password being guessed. Tied to the address too, so that nobody can lock
+# someone else out by failing on purpose.
+account_attempts = AttemptLimiter(limit=5, window_seconds=_WINDOW_SECONDS)
+# Many accounts being tried, or created, from one place.
+address_attempts = AttemptLimiter(limit=50, window_seconds=_WINDOW_SECONDS)
+
+
+def client_address(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+@router.post(
+    "/register",
+    response_model=AuthTokens,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an account and sign in",
+)
 async def register(
     body: RegisterRequest,
+    address: str = Depends(client_address),
     db: AsyncSession = Depends(get_db),
-    
-) -> TokenResponse:
-    """
-    Register a new user.
-    """
-    auth_service = AuthService(db)
-    user = await auth_service.register_user(body)
-    response = TokenResponseFactory.build_token_response(str(user.id))
-    logger.info("User registered successfully", extra={"user_id": str(user.id)})
-    return response
+) -> AuthTokens:
+    address_attempts.hit(address)
+    return await AuthService(db).register(body)
 
 
-@router.post("/login",response_model=TokenResponse,summary="Login a user")
+@router.post("/login", response_model=AuthTokens, summary="Sign in with an e-mail and a password")
 async def login(
     body: LoginRequest,
+    address: str = Depends(client_address),
     db: AsyncSession = Depends(get_db),
-    
-) -> TokenResponse:
-    """
-    Login a user.
-    """
-    auth_service = AuthService(db)
-    user = await auth_service.login_user(body)
-    response = TokenResponseFactory.build_token_response(str(user.id))
-    logger.info("User logged in successfully", extra={"user_id": str(user.id)})
-    return response
+) -> AuthTokens:
+    account_key = f"{address} {body.email}"
+    address_attempts.hit(address)
+    account_attempts.hit(account_key)
+
+    tokens = await AuthService(db).login(body)
+
+    address_attempts.undo(address)
+    account_attempts.reset(account_key)
+    return tokens
 
 
+@router.post(
+    "/refresh",
+    response_model=AuthTokens,
+    summary="Renew a session",
+    description=(
+        "Gives a new access token and a new refresh token. The one sent stops working, "
+        "and sending it again closes the session: never renew twice at the same time."
+    ),
+)
+async def refresh(body: RefreshTokenRequest, db: AsyncSession = Depends(get_db)) -> AuthTokens:
+    return await SessionService(db).renew(body.refresh_token)
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Sign this device out",
+    description="The access token still works until it expires, a few minutes later.",
+)
+async def logout(body: RefreshTokenRequest, db: AsyncSession = Depends(get_db)) -> None:
+    await SessionService(db).close(body.refresh_token)
+
+
+@router.post(
+    "/logout-all",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Sign every device out",
+    description="Access tokens still work until they expire, a few minutes later.",
+)
+async def logout_all(
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await SessionService(db).close_all(uuid.UUID(user_id))
 
 
 @router.post(

@@ -1,17 +1,20 @@
 """
-Security module — FastAPI autonomous JWT system.
+Security module: password hashing, and the tokens the API signs and checks.
 
-FastAPI generates and verifies its own tokens independently of better-auth.
-The only bridge with better-auth is the token exchange endpoint (/auth/token).
+Three kinds of tokens, told apart by their `type` claim:
+- access: opens the API for a few minutes;
+- refresh: gives a new pair, once. See SessionService;
+- api_token: what the former exchange (/auth/token) still gives the web app.
 """
 
-from app.schemas.auth import JWTPayload
-from datetime import datetime, timedelta, timezone
+import hashlib
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-import bcrypt
-from jose import JWTError, jwt
+import jwt
+from pwdlib import PasswordHash
 
 from app.core.config import settings
 from app.core.exceptions import (
@@ -20,131 +23,97 @@ from app.core.exceptions import (
     UnauthorizedError,
 )
 from app.core.logging import get_logger
+from app.schemas.auth import JWTPayload
 
 logger = get_logger(__name__)
 
+_ACCESS = "access"
+_REFRESH = "refresh"
+_LEGACY = "api_token"
+
 # ---------------------------------------------------------------------------
-# Password hashing (using bcrypt directly to avoid passlib bugs)
+# Password hashing (Argon2)
 # ---------------------------------------------------------------------------
 
+_password_hash = PasswordHash.recommended()
+
+
 def hash_password(password: str) -> str:
-    """Hashes a plain-text password using bcrypt."""
-    salt = bcrypt.gensalt()
-    hashed = bcrypt.hashpw(password.encode("utf-8"), salt)
-    return hashed.decode("utf-8")
+    """Slow on purpose: call it from a thread, not from the event loop."""
+    return _password_hash.hash(password)
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verifies a plain-text password against a bcrypt hash."""
-    return bcrypt.checkpw(
-        plain_password.encode("utf-8"),
-        hashed_password.encode("utf-8")
-    )
+    """Slow on purpose: call it from a thread, not from the event loop."""
+    return _password_hash.verify(plain_password, hashed_password)
 
 
 # ---------------------------------------------------------------------------
-# FastAPI API Token (autonomous JWT)
+# Tokens
 # ---------------------------------------------------------------------------
 
-def create_api_token(user_id: str) -> str:
-    """
-    Generates a long-lived API token for FastAPI.
+def _sign(token_type: str, user_id: str, lifetime: timedelta, **claims: str) -> str:
+    now = datetime.now(UTC)
+    payload = {"sub": user_id, "type": token_type, "iat": now, "exp": now + lifetime, **claims}
+    return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
 
-    This token is fully autonomous — FastAPI never calls better-auth
-    to validate it after the initial token exchange.
 
-    Args:
-        user_id: The authenticated user's UUID string.
-
-    Returns:
-        Signed JWT string.
-    """
-    now = datetime.now(timezone.utc)
-    payload: dict[str, Any] = {
-        "sub": user_id,
-        "iat": now,
-        "exp": now + timedelta(days=settings.api_token_expire_days),
-        "type": "api_token",
-    }
-    token = jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
-    logger.info("API token created", extra={"user_id": user_id})
-    return token
-
-def get_jwt_payload(token: str) -> JWTPayload:
-    """
-    Generates a JWT token for FastAPI.
-
-    Args:
-        user_id: The authenticated user's UUID string.
-
-    Returns:
-        JWT payload.
-    """
+def _decode(token: str, *accepted_types: str) -> dict[str, Any]:
+    """Raises ExpiredTokenError, or InvalidTokenError for anything else wrong with it."""
     try:
-        payload = jwt.decode(
+        payload: dict[str, Any] = jwt.decode(
             token,
             settings.secret_key,
             algorithms=[settings.algorithm],
+            options={"require": ["sub", "exp"]},
         )
-    except JWTError as exc:
-        if "expired" in str(exc).lower():
-            raise ExpiredTokenError() from exc
+        uuid.UUID(payload["sub"])
+    except jwt.ExpiredSignatureError as exc:
+        raise ExpiredTokenError() from exc
+    except (jwt.PyJWTError, ValueError) as exc:
         raise InvalidTokenError() from exc
 
-    user_id: str | None = payload.get("sub") 
-    token_type: str | None = payload.get("type")
-
-    if not user_id:
-        raise InvalidTokenError(detail="Token missing subject claim")
-
-    if token_type != "api_token":
+    if payload.get("type") not in accepted_types:
         raise InvalidTokenError(detail="Invalid token type")
+    return payload
 
-    if user_id == "None":
-        return None
 
-    return JWTPayload(**payload)
-  
+def create_access_token(user_id: uuid.UUID, session_id: uuid.UUID) -> str:
+    lifetime = timedelta(minutes=settings.access_token_expire_minutes)
+    return _sign(_ACCESS, str(user_id), lifetime, sid=str(session_id))
+
+
+def create_refresh_token(user_id: uuid.UUID, session_id: uuid.UUID) -> str:
+    """Never the same twice, thanks to `jti`."""
+    lifetime = timedelta(days=settings.refresh_token_expire_days)
+    return _sign(_REFRESH, str(user_id), lifetime, sid=str(session_id), jti=uuid.uuid4().hex)
+
+
+def read_refresh_token(token: str) -> uuid.UUID:
+    """The id of the session the token was made for."""
+    return uuid.UUID(_decode(token, _REFRESH)["sid"])
+
+
+def hash_token(token: str) -> str:
+    """Enough for a token, which cannot be guessed. Not for a password."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def decode_api_token(token: str) -> str:
-    """
-    Decodes and validates a FastAPI API token.
+    """The id of the user behind the token of an Authorization header."""
+    return str(_decode(token, _ACCESS, _LEGACY)["sub"])
 
-    Args:
-        token: JWT string from Authorization header.
 
-    Returns:
-        user_id (str) extracted from the token subject claim.
+def create_api_token(user_id: str) -> str:
+    """The long-lived token of the former exchange (/auth/token)."""
+    token = _sign(_LEGACY, user_id, timedelta(days=settings.api_token_expire_days))
+    logger.info("API token created", extra={"user_id": user_id})
+    return token
 
-    Raises:
-        ExpiredTokenError: Token has passed its expiration date.
-        InvalidTokenError: Token is malformed, tampered, or wrong type.
-    """
-    try:
-        payload = jwt.decode(
-            token,
-            settings.secret_key,
-            algorithms=[settings.algorithm],
-        )
-    except JWTError as exc:
-        if "expired" in str(exc).lower():
-            raise ExpiredTokenError() from exc
-        raise InvalidTokenError() from exc
 
-    user_id: str | None = payload.get("sub") 
-    token_type: str | None = payload.get("type")
-
-    if not user_id:
-        raise InvalidTokenError(detail="Token missing subject claim")
-
-    if token_type != "api_token":
-        raise InvalidTokenError(detail="Invalid token type")
-
-    if user_id == "None":
-        return None
-
-    return user_id
+def get_jwt_payload(token: str) -> JWTPayload:
+    """The claims of a token of the former exchange."""
+    return JWTPayload(**_decode(token, _LEGACY))
 
 
 # ---------------------------------------------------------------------------
