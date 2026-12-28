@@ -60,8 +60,13 @@ class Settings(BaseSettings):
     # Tokens of the former exchange (/auth/token), until the web app stops using it.
     api_token_expire_days: int = Field(default=30, ge=1, le=365)
 
-    # The apps whose Google sign-ins are accepted: web, Android, iOS. None: Google is off.
-    google_client_ids: list[str] = Field(default=[])
+    # The app whose Google sign-ins are accepted. Several (web, Android, iOS) are
+    # separated by commas. Empty: Google is off.
+    google_client_id: str = Field(default="")
+
+    # Shared with the Next.js server, which signs visitors in on their behalf: proves
+    # that the visitor address it gives can be believed. Empty: that address is ignored.
+    web_server_key: str = Field(default="", pattern=r"^$|^.{32,}$")
 
     # -------------------------------------------------------------------------
     # CORS
@@ -136,6 +141,10 @@ class Settings(BaseSettings):
     def max_cv_size_bytes(self) -> int:
         """Maximum CV file size in bytes."""
         return self.max_cv_size_mb * 1024 * 1024
+
+    @property
+    def google_client_ids(self) -> list[str]:
+        return [value.strip() for value in self.google_client_id.split(",") if value.strip()]
 
     @property
     def is_production(self) -> bool:

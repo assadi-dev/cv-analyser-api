@@ -66,10 +66,11 @@ The API owns the accounts and the sessions. Every client works the same way:
 - Send the access token as `Authorization: Bearer …`. It lasts 15 minutes, and still works until then after a sign-out.
 - A refresh token lasts 30 days and works **once**. Sending a used one closes the session, so a client must never renew twice at the same time.
 - After 5 failed sign-ins on one account in 15 minutes, the API answers 429 and says how long to wait in `retry_after`. The count is kept in memory: it needs a shared store before running several processes.
+- The web app signs its visitors in from its own server. Give both the same `WEB_SERVER_KEY`, so that the API counts the attempts of each visitor (`X-Visitor-Address`) and not those of the whole site. The address is ignored without the right key.
 
 ### Google
 
-Set `GOOGLE_CLIENT_IDS` to the client ids of every app that signs in with Google, as a JSON list: `["….apps.googleusercontent.com"]`. While it is empty, `POST /google` answers 502.
+Set `GOOGLE_CLIENT_ID` to the client id of the web app, the same value as there. When other apps sign in with Google too, add their ids, separated by commas. While it is empty, `POST /google` answers 502.
 
 An account is found by its Google id, never by its e-mail alone. When an account already has the e-mail, it is linked only if all of this is true; otherwise the answer is a 409 `GOOGLE_ACCOUNT_NOT_LINKED`:
 

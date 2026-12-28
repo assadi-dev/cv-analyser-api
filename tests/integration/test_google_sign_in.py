@@ -52,7 +52,7 @@ class Keys(jwt.PyJWKClient):
 def google(monkeypatch):
     keys = Keys("https://google.invalid/keys", cooldown_duration=0)
     monkeypatch.setattr(google_service, "_google_keys", keys)
-    monkeypatch.setattr(settings, "google_client_ids", [WEB, IPHONE])
+    monkeypatch.setattr(settings, "google_client_id", f"{WEB}, {IPHONE}")
     return keys
 
 
@@ -187,7 +187,7 @@ class TestProof:
     async def test_without_client_id_google_is_off(
         self, http, gmail, monkeypatch  # noqa: F811
     ):
-        monkeypatch.setattr(settings, "google_client_ids", [])
+        monkeypatch.setattr(settings, "google_client_id", " , ")
         assert code(await with_google(http, proof(gmail))) == (502, "AUTH_SERVICE_ERROR")
 
     async def test_google_out_of_reach_is_not_the_users_fault(

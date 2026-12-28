@@ -5,11 +5,14 @@ Auth router: accounts and sessions, for the web app and a mobile app alike.
 about who the user is: it must go before the API is reachable from outside.
 """
 
+import secrets
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Header, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user_id
 from app.core.logging import get_logger
@@ -42,7 +45,23 @@ account_attempts = AttemptLimiter(limit=5, window_seconds=_WINDOW_SECONDS)
 address_attempts = AttemptLimiter(limit=50, window_seconds=_WINDOW_SECONDS)
 
 
-def client_address(request: Request) -> str:
+def client_address(
+    request: Request,
+    x_web_key: Annotated[str, Header(include_in_schema=False)] = "",
+    x_visitor_address: Annotated[str, Header(include_in_schema=False)] = "",
+) -> str:
+    """
+    Where the attempt comes from.
+
+    The web app calls from its server: without the address of the visitor, all of
+    them would share one limit. Only that server is believed, or anyone could
+    change address at each attempt.
+    """
+    is_web_server = settings.web_server_key and secrets.compare_digest(
+        x_web_key.encode(), settings.web_server_key.encode()
+    )
+    if is_web_server and x_visitor_address:
+        return x_visitor_address
     return request.client.host if request.client else "unknown"
 
 
