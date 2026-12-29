@@ -79,11 +79,11 @@ def build_analyse_graph() -> StateGraph:
 
     # Register nodes
     # The steps are named as in the events sent to the application.
-    graph.add_node("parse_documents", _step("parsing", parse_documents))
-    graph.add_node("compute_ats", _step("ats", compute_ats_node))
-    graph.add_node("compute_score", _step("scoring", compute_score_node))
+    graph.add_node("parse_documents", _step("parse-documents", parse_documents))
+    graph.add_node("compute_ats", _step("compute-ats-score", compute_ats_node))
+    graph.add_node("compute_score", _step("score-cv", compute_score_node))
     graph.add_node(
-        "generate_recommendations", _step("recommendations", generate_recommendations_node)
+        "generate_recommendations", _step("recommend-improvements", generate_recommendations_node)
     )
 
     # Define edges (sequential pipeline)

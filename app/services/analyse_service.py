@@ -201,7 +201,7 @@ class AnalyseService:
         # Sums the tokens of every LLM call in the graph (scoring, recommendations).
         usage = TokenUsageTracker()
         trace = start_trace(
-            "analysis", key=analyse_id, provider=preference.ai_provider, model=preference.ai_model
+            "analyze-cv", key=analyse_id, provider=preference.ai_provider, model=preference.ai_model
         )
         initial_state["trace"] = trace
 

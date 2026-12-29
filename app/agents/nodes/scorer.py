@@ -154,7 +154,7 @@ async def compute_score_node(state: AnalyseState) -> dict:
     scores = None
     for attempt in range(1, LLM_ATTEMPTS + 1):
         call = state.get("trace", NO_TRACE).generation(
-            "scoring",
+            "generate-scores",
             provider=state["provider"],
             model=state["model"],
             attempt=attempt,

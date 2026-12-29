@@ -49,10 +49,10 @@ async def test_answers_and_summaries_are_grouped_by_conversation(sent, chat_thre
 
     spans = sent.spans()
     assert {s.attributes["session.id"] for s in spans} == {str(conversation_id)}
-    [call] = sent.named("chat answer", "generation")
+    [call] = sent.named("generate-answer", "generation")
     assert json.loads(call.attributes["langfuse.observation.usage_details"])["output"] == 476
     assert "langfuse.observation.completion_start_time" in call.attributes
-    tries = sent.named("chat summary", "generation")
+    tries = sent.named("generate-summary", "generation")
     assert [json.loads(t.attributes["langfuse.observation.metadata.outcome"]) for t in tries] == [
         "unusable_answer", "ok",
     ]
@@ -72,8 +72,27 @@ async def test_an_answer_the_user_cuts_short_is_followed_too(sent, chat_thread, 
     with pytest.raises(asyncio.CancelledError):
         await chat_thread.frames()
 
-    spans = sent.named("chat answer")
+    spans = sent.named("answer-question") + sent.named("generate-answer")
     assert len(spans) == 2
     for span in spans:
         assert span.attributes["langfuse.observation.status_message"] == "interrupted"
         assert span.attributes["session.id"] == str(chat_thread.conversation.id)
+
+
+async def test_in_development_the_trace_shows_the_question_and_the_answer(
+    monkeypatch,
+    chat_thread,  # noqa: F811
+):
+    """With content allowed (development only), the trace reads at a glance."""
+    sent = open_tracing(monkeypatch, capture=True)
+    try:
+        chat_thread.with_graph(
+            monkeypatch, ScriptedGraph([answer("Une réponse")], usage=USAGE), can_think=False
+        )
+        await chat_thread.frames()
+
+        [root] = sent.named("answer-question")
+        assert root.attributes["langfuse.observation.input"] == QUESTION
+        assert root.attributes["langfuse.observation.output"] == "Une réponse"
+    finally:
+        close_tracing()

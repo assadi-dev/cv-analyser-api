@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.core.database import AsyncSessionFactory
 from app.core.exceptions import AIServiceNotConfiguredError, NotFoundError
 from app.core.logging import get_logger
-from app.core.tracing import INTERRUPTED, start_trace
+from app.core.tracing import INTERRUPTED, start_trace, usage_details
 from app.models.chat_conversation import ChatConversation
 from app.models.chat_message import ChatMessage
 from app.repositories.analyse_repo import AnalyseRepository
@@ -470,14 +470,15 @@ class ChatAgentService:
         )
 
         trace = start_trace(
-            "chat answer",
+            "answer-question",
             key=assistant_message_id,
+            input=question,
             conversation_id=conversation.id,
             provider=conversation.ai_provider,
             model=conversation.ai_model,
         )
         call = trace.generation(
-            "chat answer",
+            "generate-answer",
             provider=conversation.ai_provider,
             model=conversation.ai_model,
             messages=[*initial_state["messages"], HumanMessage(content=question)],
@@ -557,13 +558,15 @@ class ChatAgentService:
         else:
             tokens = None
             if usage.reported:
-                tokens = {
-                    "input": usage.input_tokens,
-                    "output": usage.output_tokens,
-                    "total": usage.total_tokens,
-                }
-            call.end(usage=tokens, answer=accumulated)
-            trace.end()
+                tokens = usage_details(
+                    input=usage.input_tokens,
+                    output=usage.output_tokens,
+                    total=usage.total_tokens,
+                    cached=usage.cached_tokens,
+                    reasoning=usage.reasoning_tokens,
+                )
+            call.end(usage=tokens, answer=accumulated, reasoning=thought)
+            trace.end(answer=accumulated)
         finally:
             # Only if nothing closed them: the client hung up.
             call.end(INTERRUPTED)

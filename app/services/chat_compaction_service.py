@@ -545,7 +545,7 @@ class ChatCompactionService:
         usage = TokenUsageTracker()
 
         trace = start_trace(
-            "chat summary",
+            "summarize-conversation",
             conversation_id=conversation_id,
             provider=target.provider,
             model=target.model,
@@ -554,7 +554,7 @@ class ChatCompactionService:
         try:
             for attempt in range(1, _MAX_ATTEMPTS + 1):
                 call = trace.generation(
-                    "chat summary",
+                    "generate-summary",
                     provider=target.provider,
                     model=target.model,
                     attempt=attempt,

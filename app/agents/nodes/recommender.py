@@ -132,7 +132,7 @@ async def generate_recommendations_node(state: AnalyseState) -> dict:
     recommandations = None
     for attempt in range(1, LLM_ATTEMPTS + 1):
         call = state.get("trace", NO_TRACE).generation(
-            "recommendations",
+            "generate-recommendations",
             provider=state["provider"],
             model=state["model"],
             attempt=attempt,
