@@ -4,7 +4,7 @@ import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,10 @@ class OneTimeLinkRepository[Link: (PasswordReset, EmailVerification)]:
             .on_conflict_do_update(index_elements=[self.model.user_id], set_=values)
         )
         return token
+
+    async def drop(self, user_id: uuid.UUID) -> None:
+        """The link of this account stops working."""
+        await self.db.execute(delete(self.model).where(self.model.user_id == user_id))
 
     async def take(self, token: str) -> uuid.UUID | None:
         """

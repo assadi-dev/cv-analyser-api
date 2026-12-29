@@ -101,6 +101,11 @@ def decode_access_token(token: str) -> str:
     return str(_decode(token, _ACCESS)["sub"])
 
 
+def session_of_access_token(token: str) -> uuid.UUID:
+    """The session the token belongs to."""
+    return uuid.UUID(_decode(token, _ACCESS)["sid"])
+
+
 def is_confirmation_overdue(token: str) -> bool:
     """Whether the address had to be confirmed by now, as known when the token was made."""
     limit = _decode(token, _ACCESS).get("confirm_by")

@@ -62,6 +62,22 @@ class InvalidVerificationLinkError(BadRequestError):
         super().__init__(detail="This verification link is invalid or has expired")
 
 
+class WrongPasswordError(BadRequestError):
+    """Not a 401: the session is fine, and the client must not close it."""
+
+    error_code = "INVALID_PASSWORD"
+
+    def __init__(self) -> None:
+        super().__init__(detail="The password is not the right one")
+
+
+class UnchangedEmailError(BadRequestError):
+    error_code = "EMAIL_UNCHANGED"
+
+    def __init__(self) -> None:
+        super().__init__(detail="This is already the address of the account")
+
+
 class ValidationError(AppError):
     """Request body failed schema validation."""
     status_code = 422
@@ -131,6 +147,13 @@ class ForbiddenError(AppError):
 
     def __init__(self, detail: str = "You do not have permission to access this resource") -> None:
         super().__init__(detail=detail)
+
+
+class EmailChangeNotAllowedError(ForbiddenError):
+    error_code = "EMAIL_CHANGE_NOT_ALLOWED"
+
+    def __init__(self) -> None:
+        super().__init__(detail="The address of this account cannot be changed")
 
 
 class EmailNotVerifiedError(ForbiddenError):

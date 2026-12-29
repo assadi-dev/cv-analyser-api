@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -64,6 +64,11 @@ class User(BaseModel):
     avatar_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    email_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Set when a confirmed address is replaced: the time to confirm starts again",
+    )
 
    
     # -------------------------------------------------------------------------
@@ -89,7 +94,8 @@ class User(BaseModel):
     @property
     def confirm_email_by(self) -> datetime | None:
         """After that, the API waits for the address to be confirmed. None once it is."""
-        return None if self.email_verified else self.created_at + _TIME_TO_CONFIRM
+        since = self.email_changed_at or self.created_at
+        return None if self.email_verified else since + _TIME_TO_CONFIRM
 
     def __repr__(self) -> str:
         return f"<User id={self.id} email={self.email}>"

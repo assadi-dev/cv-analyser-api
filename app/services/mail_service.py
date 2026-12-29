@@ -72,6 +72,22 @@ class MailService:
             first_name=first_name, url=url, changed_at=_in_french(changed_at),
         )
 
+    async def send_email_changed(
+        self, to: str, first_name: str | None, new_email: str, url: str, changed_at: datetime
+    ) -> bool:
+        """`to` is the address that was replaced."""
+        return await self._send(
+            "email_changed", "Votre adresse de connexion a été modifiée", to,
+            first_name=first_name, new_email=new_email, url=url,
+            changed_at=_in_french(changed_at),
+        )
+
+    async def send_new_address(self, to: str, first_name: str | None, url: str) -> bool:
+        return await self._send(
+            "new_address", "Confirmez votre nouvelle adresse e-mail", to,
+            first_name=first_name, url=url,
+        )
+
     async def send_account_ready(self, to: str, first_name: str | None, url: str) -> bool:
         return await self._send(
             "account_ready", f"Votre compte {PRODUCT_NAME} est prêt", to,

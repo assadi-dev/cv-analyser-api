@@ -61,7 +61,10 @@ async def send_verification_link(user_id: uuid.UUID) -> None:
     if created:
         user, token = created
         url = f"{settings.web_app_url}/confirmer-adresse?jeton={token}"
-        await MailService().send_verification(user.email, user.first_name, url)
+        mail = MailService()
+        # Someone who replaced their address did not just create an account.
+        send = mail.send_new_address if user.email_changed_at else mail.send_verification
+        await send(user.email, user.first_name, url)
 
 
 async def send_account_ready(email: str, first_name: str | None) -> None:

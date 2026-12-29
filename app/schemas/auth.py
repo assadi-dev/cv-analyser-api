@@ -56,6 +56,16 @@ class LoginRequest(Credentials):
     ]
 
 
+class ChangeEmailRequest(Credentials):
+    """The new address, and the password of the account."""
+
+    email: Email
+
+
+class ChangeEmailResponse(AppBaseModel):
+    email: str
+
+
 class ForgotPasswordRequest(AppBaseModel):
     email: Email
 

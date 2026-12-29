@@ -12,7 +12,11 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.core.database import AsyncSessionFactory
 from app.core.exceptions import EmailNotVerifiedError, UnauthorizedError, ValidationError
-from app.core.security import decode_access_token, is_confirmation_overdue
+from app.core.security import (
+    decode_access_token,
+    is_confirmation_overdue,
+    session_of_access_token,
+)
 from app.repositories.user_repo import UserRepository
 
 # ---------------------------------------------------------------------------
@@ -42,6 +46,15 @@ async def get_current_user_id(
         raise UnauthorizedError(detail="Authorization header is missing")
 
     return decode_access_token(credentials.credentials)
+
+
+async def get_current_session_id(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+) -> uuid.UUID:
+    """The session the request is made with: this device."""
+    if credentials is None:
+        raise UnauthorizedError(detail="Authorization header is missing")
+    return session_of_access_token(credentials.credentials)
 
 
 async def require_confirmed_email(

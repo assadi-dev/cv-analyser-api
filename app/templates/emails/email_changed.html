@@ -1,0 +1,13 @@
+{% extends "_layout.html" %}
+{% import "_parts.html" as ui %}
+{% block preview %}Si ce n'est pas vous, répondez à cet e-mail.{% endblock %}
+{% block title %}Adresse de connexion modifiée{% endblock %}
+{% block body %}
+{% call ui.paragraph() %}L'adresse e-mail de votre compte {{ product }} a été modifiée le <strong>{{ changed_at }}</strong> (heure de Paris).{% endcall %}
+{% call ui.paragraph() %}Votre nouvel identifiant de connexion est <strong>{{ new_email }}</strong>. Cette adresse-ci ne permet plus de vous connecter. Votre mot de passe ne change pas.{% endcall %}
+{% call ui.note() %}<strong>C'était vous ?</strong> Vous n'avez rien à faire.{% endcall %}
+{% call ui.paragraph(top=24) %}<strong>Ce n'était pas vous ?</strong> Répondez tout de suite à cet e-mail : quelqu'un connaît votre mot de passe.{% endcall %}
+{{ ui.button("Ouvrir " ~ product, url) }}
+{{ ui.plain_link(url) }}
+{% endblock %}
+{% block reason %}Vous recevez cet e-mail de sécurité à chaque changement d'adresse de connexion.{% endblock %}

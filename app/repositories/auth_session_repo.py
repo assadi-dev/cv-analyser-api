@@ -24,6 +24,12 @@ class AuthSessionRepository(BaseRepository[AuthSession]):
     async def delete_all_of(self, user_id: uuid.UUID) -> None:
         await self.db.execute(delete(AuthSession).where(AuthSession.user_id == user_id))
 
+    async def delete_others_of(self, user_id: uuid.UUID, kept: uuid.UUID) -> None:
+        """Every session of the account but this one."""
+        await self.db.execute(
+            delete(AuthSession).where(AuthSession.user_id == user_id, AuthSession.id != kept)
+        )
+
     async def delete_expired_of(self, user_id: uuid.UUID) -> None:
         await self.db.execute(
             delete(AuthSession).where(

@@ -202,7 +202,8 @@ async def verify_email(
     address_attempts.hit(address)
     user, is_new = await EmailVerificationService(db).confirm(body.token)
     address_attempts.undo(address)
-    if is_new:
+    # Not a new account when it is a new address that was just confirmed.
+    if is_new and user.email_changed_at is None:
         tasks.add_task(send_account_ready, user.email, user.first_name)
     return MessageResponse(message="Email verified successfully")
 
