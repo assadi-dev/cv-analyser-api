@@ -56,7 +56,13 @@ Rules:
 - "info": a neutral tip or suggestion
 - Sort by impact: high → medium → low
 - Maximum 5 recommendations
-- Be specific and actionable, not generic"""
+- Be specific and actionable, not generic
+- The candidate may not have what the offer asks for and the CV does not show.
+  Say to add it only if they have really practised it, naming where; never to add
+  it anyway, as theory or to pass a filter. Theoretical knowledge or mere
+  exposure is not practice. Word no example as if they had it.
+- Never invent a figure or a result, not even in an example: write [X] where the
+  candidate must give their own, and claim no benefit the CV does not state."""
 
 
 def _build_recommender_prompt(state: AnalyseState) -> str:
