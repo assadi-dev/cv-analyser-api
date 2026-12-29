@@ -129,6 +129,32 @@ uv run pytest tests/unit/ -v
 uv run pytest --cov=app          # the integration tests use a database named <yours>_test
 ```
 
+## Deploying
+
+`docker/Dockerfile` builds the API, Tesseract included. From the root of the repository:
+
+```bash
+docker build -f docker/Dockerfile -t cv-analyser-api .
+```
+
+The container applies the migrations, then listens on port 8000. It runs one process: the limits on sign-in attempts are kept in memory.
+
+In Dokploy: build type **Dockerfile**, path `docker/Dockerfile`, context `.`.
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | `postgresql+asyncpg://…`, the same database as the web app |
+| `SECRET_KEY` | 32 characters at least. Changing it signs everyone out and makes the saved AI keys unreadable |
+| `WEB_SERVER_KEY` | Same value as in the web app, 32 characters at least |
+| `WEB_APP_URL` | The `https` address of the web app: the links of the e-mails lead there |
+| `ALLOWED_ORIGINS` | A JSON list, for example `["https://app.example.com"]` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SECURITY`, `MAIL_FROM` | The mail server. Without it, no e-mail leaves |
+| `GOOGLE_CLIENT_ID` | Same value as in the web app |
+| `FORWARDED_ALLOW_IPS` | The subnet of the reverse proxy, so that the address of the visitor is read from it: `docker network inspect dokploy-network` gives it |
+
+- **Mount a volume on `/app/uploads`.** The CVs are there, and are lost at each deployment without it. The container runs as user 10001: files copied into the volume by hand must belong to it (`chown -R 10001:10001`).
+- `ENVIRONMENT=production` is already set in the image.
+
 ## Version
 
 The version is declared in `pyproject.toml` only; `/health` and the API docs return it.
