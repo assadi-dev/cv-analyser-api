@@ -6,6 +6,7 @@ on the Next.js side; FastAPI stores only the necessary profile data.
 """
 
 import uuid
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
@@ -20,6 +21,10 @@ if TYPE_CHECKING:
     from app.models.chat_conversation import ChatConversation
     from app.models.cv import CV
     from app.models.preference import Preference
+
+
+# How long an account works before its address is confirmed.
+_TIME_TO_CONFIRM = timedelta(days=7)
 
 
 class User(BaseModel):
@@ -80,6 +85,11 @@ class User(BaseModel):
     analyses: Mapped[list["Analyse"]] = relationship(
         "Analyse", back_populates="user", cascade="all, delete-orphan"
     )
+
+    @property
+    def confirm_email_by(self) -> datetime | None:
+        """After that, the API waits for the address to be confirmed. None once it is."""
+        return None if self.email_verified else self.created_at + _TIME_TO_CONFIRM
 
     def __repr__(self) -> str:
         return f"<User id={self.id} email={self.email}>"

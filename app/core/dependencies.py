@@ -4,13 +4,16 @@ FastAPI dependency injection helpers.
 Reusable dependencies for authentication, pagination, and common patterns.
 """
 
+import uuid
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, Query
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from app.core.exceptions import UnauthorizedError, ValidationError
-from app.core.security import decode_access_token
+from app.core.database import AsyncSessionFactory
+from app.core.exceptions import EmailNotVerifiedError, UnauthorizedError, ValidationError
+from app.core.security import decode_access_token, is_confirmation_overdue
+from app.repositories.user_repo import UserRepository
 
 # ---------------------------------------------------------------------------
 # Auth scheme
@@ -39,6 +42,25 @@ async def get_current_user_id(
         raise UnauthorizedError(detail="Authorization header is missing")
 
     return decode_access_token(credentials.credentials)
+
+
+async def require_confirmed_email(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    user_id: str = Depends(get_current_user_id),
+) -> None:
+    """
+    Refuses an account whose address is still not confirmed after the time given.
+
+    The token says so without a query. It can be a few minutes old, though: before
+    refusing, the database tells whether the address was confirmed since.
+    """
+    if credentials is None or not is_confirmation_overdue(credentials.credentials):
+        return
+    # Its own session, closed at once: the one of the request may last as long as a stream.
+    async with AsyncSessionFactory() as db:
+        user = await UserRepository(db).get_user_by_id(uuid.UUID(user_id))
+    if user and not user.email_verified:
+        raise EmailNotVerifiedError()
 
 
 # ---------------------------------------------------------------------------

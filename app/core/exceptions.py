@@ -54,6 +54,14 @@ class InvalidResetLinkError(BadRequestError):
         super().__init__(detail="This reset link is invalid or has expired")
 
 
+class InvalidVerificationLinkError(BadRequestError):
+    """Unknown, expired or already used: the answer never says which one."""
+    error_code = "INVALID_VERIFICATION_LINK"
+
+    def __init__(self) -> None:
+        super().__init__(detail="This verification link is invalid or has expired")
+
+
 class ValidationError(AppError):
     """Request body failed schema validation."""
     status_code = 422
@@ -123,6 +131,14 @@ class ForbiddenError(AppError):
 
     def __init__(self, detail: str = "You do not have permission to access this resource") -> None:
         super().__init__(detail=detail)
+
+
+class EmailNotVerifiedError(ForbiddenError):
+    """The time given to confirm the address is over."""
+    error_code = "EMAIL_NOT_VERIFIED"
+
+    def __init__(self) -> None:
+        super().__init__(detail="Confirm your email address to continue")
 
 
 # ---------------------------------------------------------------------------

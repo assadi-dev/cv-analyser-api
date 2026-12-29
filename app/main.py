@@ -9,12 +9,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
 from app.core.config import settings
 from app.core.database import connect_db, disconnect_db
+from app.core.dependencies import require_confirmed_email
 from app.core.handlers import register_exception_handlers
 from app.core.logging import get_logger
 
@@ -103,16 +104,23 @@ API_PREFIX = "/api/v1"
 
 app.include_router(account_router, prefix=API_PREFIX)
 app.include_router(auth_router, prefix=API_PREFIX)
-app.include_router(candidatures_router, prefix=API_PREFIX)
-app.include_router(cvs_router, prefix=API_PREFIX)
-app.include_router(analyses_router, prefix=API_PREFIX)
-app.include_router(preferences_router, prefix=API_PREFIX)
-app.include_router(chat_router, prefix=API_PREFIX)
-app.include_router(kanban_router, prefix=API_PREFIX)
-app.include_router(models_router, prefix=API_PREFIX)
-app.include_router(stats_router, prefix=API_PREFIX)
-app.include_router(goal_router, prefix=API_PREFIX)
-app.include_router(job_boards_router, prefix=API_PREFIX)
+
+# Everything else waits for the address to be confirmed, once the time given is over.
+for router in (
+    candidatures_router,
+    cvs_router,
+    analyses_router,
+    preferences_router,
+    chat_router,
+    kanban_router,
+    models_router,
+    stats_router,
+    goal_router,
+    job_boards_router,
+):
+    app.include_router(
+        router, prefix=API_PREFIX, dependencies=[Depends(require_confirmed_email)]
+    )
 
 
 # ---------------------------------------------------------------------------

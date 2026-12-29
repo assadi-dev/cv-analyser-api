@@ -1,7 +1,6 @@
 """Forgotten passwords: the link sent by e-mail, then the new password."""
 
-import secrets
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,9 +10,10 @@ from app.core.config import settings
 from app.core.database import AsyncSessionFactory
 from app.core.exceptions import InvalidResetLinkError
 from app.core.logging import get_logger
-from app.core.security import hash_password, hash_token
+from app.core.security import hash_password
+from app.models.password_reset import PasswordReset
 from app.models.user import User
-from app.repositories.password_reset_repo import PasswordResetRepository
+from app.repositories.one_time_link_repo import OneTimeLinkRepository
 from app.repositories.user_repo import UserRepository
 from app.services.mail_service import MailService
 from app.services.session_service import SessionService
@@ -27,7 +27,7 @@ _LIFETIME = timedelta(hours=1)
 class PasswordResetService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
-        self.repo = PasswordResetRepository(db)
+        self.links = OneTimeLinkRepository(PasswordReset, db)
         self.user_repo = UserRepository(db)
 
     async def create_token(self, email: str) -> tuple[User, str] | None:
@@ -35,25 +35,20 @@ class PasswordResetService:
         user = await self.user_repo.get_by_email(email)
         if user is None or not self._can_reset(user):
             return None
-        token = secrets.token_urlsafe(32)
-        await self.repo.replace(user.id, hash_token(token), datetime.now(UTC) + _LIFETIME)
+        token = await self.links.create(user.id, _LIFETIME)
         await self.db.commit()
         return user, token
 
     async def reset(self, token: str, password: SecretStr) -> User:
         """Changes the password and signs every device out."""
-        link = await self.repo.get_locked(hash_token(token))
-        user = await self.user_repo.get_user_by_id(link.user_id) if link else None
-        if (
-            link is None
-            or user is None
-            or link.expires_at <= datetime.now(UTC)
-            or not self._can_reset(user)
-        ):
+        user_id = await self.links.take(token)
+        user = await self.user_repo.get_user_by_id(user_id) if user_id else None
+        if user is None or not self._can_reset(user):
             raise InvalidResetLinkError()
 
         user.password = await run_in_threadpool(hash_password, password.get_secret_value())
-        await self.repo.delete(link)
+        # The link came by e-mail: whoever used it reads this address.
+        user.email_verified = True
         await SessionService(self.db).close_all(user.id)  # Commits the whole change.
         logger.info("Password reset", extra={"user_id": str(user.id)})
         return user

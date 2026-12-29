@@ -22,9 +22,15 @@ from app.schemas.auth import (
     RefreshTokenRequest,
     RegisterRequest,
     ResetPasswordRequest,
+    VerifyEmailRequest,
 )
 from app.schemas.common import MessageResponse
 from app.services.auth_service import AuthService
+from app.services.email_verification_service import (
+    EmailVerificationService,
+    send_account_ready,
+    send_verification_link,
+)
 from app.services.password_reset_service import (
     PasswordResetService,
     send_password_changed,
@@ -69,14 +75,18 @@ def client_address(
     response_model=AuthTokens,
     status_code=status.HTTP_201_CREATED,
     summary="Create an account and sign in",
+    description="An e-mail follows, with a link to confirm the address.",
 )
 async def register(
     body: RegisterRequest,
+    tasks: BackgroundTasks,
     address: str = Depends(client_address),
     db: AsyncSession = Depends(get_db),
 ) -> AuthTokens:
     address_attempts.hit(address)
-    return await AuthService(db).register(body)
+    user, tokens = await AuthService(db).register(body)
+    tasks.add_task(send_verification_link, user.id)
+    return tokens
 
 
 @router.post("/login", response_model=AuthTokens, summary="Sign in with an e-mail and a password")
@@ -159,6 +169,42 @@ async def reset_password(
     address_attempts.undo(address)
     tasks.add_task(send_password_changed, user.email, user.first_name, datetime.now(UTC))
     return MessageResponse(message="Password updated successfully")
+
+
+@router.post(
+    "/resend-verification",
+    response_model=MessageResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Ask for another link to confirm the address",
+    description="Only the last link works. Nothing is sent when the address is confirmed.",
+)
+async def resend_verification(
+    tasks: BackgroundTasks,
+    user_id: str = Depends(get_current_user_id),
+) -> MessageResponse:
+    link_requests.hit(f"verification {user_id}")
+    tasks.add_task(send_verification_link, uuid.UUID(user_id))
+    return MessageResponse(message="If your email is not verified yet, a new link will be sent.")
+
+
+@router.post(
+    "/verify-email",
+    response_model=MessageResponse,
+    summary="Confirm the address",
+    description="Takes the token of the link, which works once and for 24 hours.",
+)
+async def verify_email(
+    body: VerifyEmailRequest,
+    tasks: BackgroundTasks,
+    address: str = Depends(client_address),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    address_attempts.hit(address)
+    user, is_new = await EmailVerificationService(db).confirm(body.token)
+    address_attempts.undo(address)
+    if is_new:
+        tasks.add_task(send_account_ready, user.email, user.first_name)
+    return MessageResponse(message="Email verified successfully")
 
 
 @router.post(

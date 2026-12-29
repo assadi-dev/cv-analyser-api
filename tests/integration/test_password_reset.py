@@ -178,6 +178,13 @@ class TestChoosing:
         assert await sign_in(http, email, OLD) == 401
         assert await sign_in(http, email, NEW) == 200
 
+    async def test_confirms_the_address(self, http, db_session, mails, email):
+        """The link came by e-mail: its owner can now link Google, or keep the account."""
+        verified = select(User.email_verified).where(User.email == email)
+        assert (await db_session.execute(verified)).scalar_one() is False
+        await reset(http, await token_for(http, mails, email))
+        assert (await db_session.execute(verified)).scalar_one() is True
+
     async def test_tells_the_owner(self, http, mails, email):
         await reset(http, await token_for(http, mails, email))
         assert mails[-1] == ("changed", email, "http://localhost:3000/mot-de-passe-oublie")

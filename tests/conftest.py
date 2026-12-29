@@ -35,6 +35,9 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 # Forced too: a test never writes to a real person, whatever .env says.
 os.environ["SMTP_HOST"] = ""
 os.environ["SMTP_USERNAME"] = ""
+os.environ["SMTP_PORT"] = "587"
+os.environ["SMTP_SECURITY"] = "starttls"
+os.environ["WEB_APP_URL"] = "http://localhost:3000"
 os.environ.setdefault("SECRET_KEY", "test-secret-key-minimum-32-characters-long-for-testing")
 os.environ.setdefault("ENVIRONMENT", "development")
 

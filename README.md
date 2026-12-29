@@ -60,12 +60,14 @@ The API owns the accounts and the sessions. Every client works the same way:
 
 | Route (`/api/v1/auth`) | What it does |
 |---|---|
-| `POST /register` | Creates an account and signs it in |
+| `POST /register` | Creates an account and signs it in. An e-mail follows, to confirm the address |
 | `POST /login` | Signs in with an e-mail and a password |
 | `POST /google` | Signs in with the ID token Google gave to the app, and creates the account the first time |
 | `POST /refresh` | Trades the refresh token for a new pair |
 | `POST /logout` | Signs this device out |
 | `POST /logout-all` | Signs every device out |
+| `POST /verify-email` | Confirms the address with the token of that e-mail |
+| `POST /resend-verification` | Sends another link to the account signed in |
 | `POST /forgot-password` | Sends a link to choose a new password |
 | `POST /reset-password` | Sets the new password with the token of that link, and signs every device out |
 
@@ -73,6 +75,14 @@ The API owns the accounts and the sessions. Every client works the same way:
 - A refresh token lasts 30 days and works **once**. Sending a used one closes the session, so a client must never renew twice at the same time.
 - After 5 failed sign-ins on one account in 15 minutes, the API answers 429 and says how long to wait in `retry_after`. The count is kept in memory: it needs a shared store before running several processes.
 - The web app signs its visitors in from its own server. Give both the same `WEB_SERVER_KEY`, so that the API counts the attempts of each visitor (`X-Visitor-Address`) and not those of the whole site. The address is ignored without the right key.
+
+### Confirming the address
+
+- An account made with an e-mail works for 7 days without it. After that, every route answers 403 `EMAIL_NOT_VERIFIED`, except `/auth` and `/account`: the user can still confirm, sign out or delete the account. `confirm_email_by`, in `GET /account/me`, gives the limit.
+- A link lasts 24 hours and works once. Asking again replaces it, 3 times in 15 minutes at most. Only its hash is stored, in `email_verifications`.
+- A Google account is confirmed from the start. Resetting a password confirms the address too, since that link came by e-mail.
+- The access token holds the limit. The database is read again only once it has passed.
+- A new router goes in the list of `app/main.py` that waits for the confirmation. A test fails otherwise.
 
 ### Forgotten password
 

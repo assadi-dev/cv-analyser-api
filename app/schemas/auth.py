@@ -64,6 +64,10 @@ class ResetPasswordRequest(NewPassword):
     token: str = Field(max_length=128, description="The one in the link of the e-mail")
 
 
+class VerifyEmailRequest(AppBaseModel):
+    token: str = Field(max_length=128, description="The one in the link of the e-mail")
+
+
 class GoogleLoginRequest(AppBaseModel):
     id_token: str = Field(max_length=4096, description="The ID token given by Google to the app")
 

@@ -38,7 +38,7 @@ class SessionService:
         await self.repo.delete_expired_of(user.id)
         session = AuthSession(id=uuid.uuid4(), user_id=user.id)
         self.db.add(session)
-        return await self._issue(session)
+        return await self._issue(session, user)
 
     async def renew(self, refresh_token: str) -> AuthTokens:
         """
@@ -62,7 +62,7 @@ class SessionService:
             )
             raise InvalidTokenError(detail="Session closed")
 
-        return await self._issue(session)
+        return await self._issue(session, user)
 
     async def close(self, refresh_token: str) -> None:
         """Signs one device out. Already signed out is fine."""
@@ -80,7 +80,7 @@ class SessionService:
         await self.repo.delete_all_of(user_id)
         await self.db.commit()
 
-    async def _issue(self, session: AuthSession) -> AuthTokens:
+    async def _issue(self, session: AuthSession, user: User) -> AuthTokens:
         """A new pair, whose refresh token replaces the previous one."""
         refresh_lifetime = timedelta(days=settings.refresh_token_expire_days)
         refresh_token = create_refresh_token(session.user_id, session.id)
@@ -89,7 +89,7 @@ class SessionService:
         await self.db.commit()
 
         return AuthTokens(
-            access_token=create_access_token(session.user_id, session.id),
+            access_token=create_access_token(user.id, session.id, user.confirm_email_by),
             expires_in=settings.access_token_expire_minutes * 60,
             refresh_token=refresh_token,
             refresh_expires_in=int(refresh_lifetime.total_seconds()),

@@ -39,7 +39,7 @@ class AuthService:
         self.sessions = SessionService(db)
         self.upload_service = UploadService()
 
-    async def register(self, inputs: RegisterRequest) -> AuthTokens:
+    async def register(self, inputs: RegisterRequest) -> tuple[User, AuthTokens]:
         """
         Creates an account and signs it in.
 
@@ -68,7 +68,7 @@ class AuthService:
 
         tokens = await self.sessions.open(user)
         logger.info("User registered", extra={"user_id": str(user.id)})
-        return tokens
+        return user, tokens
 
     async def login(self, inputs: LoginRequest) -> AuthTokens:
         user = await self.user_repo.get_by_email(inputs.email)

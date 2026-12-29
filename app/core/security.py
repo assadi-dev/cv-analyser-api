@@ -45,7 +45,7 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 # Tokens
 # ---------------------------------------------------------------------------
 
-def _sign(token_type: str, user_id: str, lifetime: timedelta, **claims: str) -> str:
+def _sign(token_type: str, user_id: str, lifetime: timedelta, **claims: str | int) -> str:
     now = datetime.now(UTC)
     payload = {"sub": user_id, "type": token_type, "iat": now, "exp": now + lifetime, **claims}
     return jwt.encode(payload, settings.secret_key, algorithm=settings.algorithm)
@@ -71,9 +71,13 @@ def _decode(token: str, *accepted_types: str) -> dict[str, Any]:
     return payload
 
 
-def create_access_token(user_id: uuid.UUID, session_id: uuid.UUID) -> str:
+def create_access_token(
+    user_id: uuid.UUID, session_id: uuid.UUID, confirm_email_by: datetime | None = None
+) -> str:
+    """`confirm_email_by` travels in the token, so that no request has to look it up."""
     lifetime = timedelta(minutes=settings.access_token_expire_minutes)
-    return _sign(_ACCESS, str(user_id), lifetime, sid=str(session_id))
+    limit = {"confirm_by": int(confirm_email_by.timestamp())} if confirm_email_by else {}
+    return _sign(_ACCESS, str(user_id), lifetime, sid=str(session_id), **limit)
 
 
 def create_refresh_token(user_id: uuid.UUID, session_id: uuid.UUID) -> str:
@@ -95,3 +99,9 @@ def hash_token(token: str) -> str:
 def decode_access_token(token: str) -> str:
     """The id of the user behind the token of an Authorization header."""
     return str(_decode(token, _ACCESS)["sub"])
+
+
+def is_confirmation_overdue(token: str) -> bool:
+    """Whether the address had to be confirmed by now, as known when the token was made."""
+    limit = _decode(token, _ACCESS).get("confirm_by")
+    return limit is not None and datetime.now(UTC).timestamp() >= limit

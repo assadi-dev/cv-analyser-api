@@ -135,6 +135,10 @@ class UserResponse(IDSchema, TimestampSchema):
     recommendation_detail: RecommendationDetail
     is_active: bool
     email_verified: bool
+    confirm_email_by: datetime | None = Field(
+        default=None,
+        description="After that, only the account routes answer. None once the address is confirmed.",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -159,6 +163,7 @@ class UserResponse(IDSchema, TimestampSchema):
                     "avatar_url": data.avatar_url,
                     "auth_provider": data.auth_provider,
                     "email_verified": data.email_verified,
+                    "confirm_email_by": data.confirm_email_by,
                     "is_active": getattr(data, "is_active", True),
                     "created_at": getattr(data, "created_at", None),
                     "updated_at": getattr(data, "updated_at", None),
