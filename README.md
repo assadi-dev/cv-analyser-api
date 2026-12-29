@@ -127,8 +127,8 @@ A new account has no AI service: it stays empty until the user chooses one, in d
 
 Without the two Langfuse keys, nothing is sent and nothing changes. With them, [Langfuse](https://langfuse.com) receives, for each analysis, chat answer and conversation summary: the service, the model, the step, the duration, the tokens when the service reports them, and how it ended (`ok`, `unusable_answer`, `interrupted`, or why the service failed). Never the CV, the offer, the questions, the answers, the AI keys, nor who the user is.
 
-- **To set it up**: create a project in the European region of Langfuse Cloud and give the API `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. Update the privacy page of the web app first: it has to name Langfuse.
-- **To find an analysis**: its trace is named `analysis` and carries its id in the `id` metadata. The answers and summaries of a conversation share its id as session.
+- **To set it up**: create a project of its own in the European region of Langfuse Cloud (the API deletes old traces from it), create a key with the **Full access** permissions, the only ones that may delete traces, and give the API `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. Update the privacy page of the web app first: it has to name Langfuse.
+- **To find an analysis**: its trace is named `analyze-cv` and carries its id in the `id` metadata. A chat answer is `answer-question`, a summary `summarize-conversation`; those of a conversation share its id as session. Cached input and thinking tokens are counted apart (`cache_read_input_tokens`, `output_reasoning_tokens`).
 - **Development and production** are told apart by the Langfuse environment, which is `ENVIRONMENT`.
 - **Retention**: the API deletes once a day the traces older than 28 days. The free plan only lists the last 30: a trace the API missed for two days running has to be deleted by hand.
 - **Texts**: `LANGFUSE_CAPTURE_CONTENT=true` sends them too, to try with made-up CVs. The API refuses to start with it outside development. Keys are never sent.

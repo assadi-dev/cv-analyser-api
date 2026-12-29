@@ -55,7 +55,7 @@ def answering(monkeypatch, *replies) -> None:
 
 
 async def analyse(analyse_id: str = "analyse-1") -> dict:
-    trace = tracing.start_trace("analysis", key=analyse_id, provider="mistral", model="small")
+    trace = tracing.start_trace("analyze-cv", key=analyse_id, provider="mistral", model="small")
     state = await analyse_graph.ainvoke({
         "trace": trace, "analyse_id": analyse_id, "cv_text": CV, "job_text": OFFER,
         "provider": "mistral", "model": "small", "api_key": KEY, "base_url": "",
@@ -83,10 +83,18 @@ async def test_an_analysis_is_one_trace_found_by_its_id(sent, monkeypatch):
         Langfuse.create_trace_id(seed="analyse-1")
     }
     assert sorted(s.name for s in spans) == sorted(
-        ["analysis", "parsing", "ats", "scoring", "scoring", "recommendations", "recommendations"]
+        [
+            "analyze-cv",
+            "parse-documents",
+            "compute-ats-score",
+            "score-cv",
+            "generate-scores",
+            "recommend-improvements",
+            "generate-recommendations",
+        ]
     )
-    [call] = sent.named("scoring", "generation")
-    [step] = sent.named("scoring", "span")
+    [call] = sent.named("generate-scores", "generation")
+    [step] = sent.named("score-cv", "span")
     assert call.parent.span_id == step.context.span_id
     assert call.attributes["langfuse.observation.model.name"] == "small"
     assert metadata(call, "provider") == "mistral"
@@ -103,7 +111,7 @@ async def test_nothing_private_is_sent(sent, monkeypatch):
     await analyse()
 
     everything = sent.everything()
-    assert "scoring" in everything
+    assert "generate-scores" in everything
     for private in PRIVATE:
         assert private not in everything
 
@@ -113,7 +121,7 @@ async def test_a_second_try_shows_beside_the_answer_that_could_not_be_read(sent,
 
     await analyse()
 
-    calls = sent.named("scoring", "generation")
+    calls = sent.named("generate-scores", "generation")
     assert [metadata(c, "attempt") for c in calls] == [1, 2]
     assert outcomes(calls) == ["unusable_answer", "ok"]
     assert calls[0].attributes["langfuse.observation.level"] == "WARNING"
@@ -124,7 +132,7 @@ async def test_an_analysis_stopped_for_want_of_a_readable_answer(sent, monkeypat
 
     await analyse()
 
-    [root] = sent.named("analysis")
+    [root] = sent.named("analyze-cv")
     assert root.attributes["langfuse.observation.status_message"] == "unusable_answer"
 
 
@@ -135,8 +143,8 @@ async def test_a_service_that_fails_is_named_by_a_code_and_never_by_its_words(se
 
     await analyse()
 
-    [call] = sent.named("scoring", "generation")
-    [root] = sent.named("analysis")
+    [call] = sent.named("generate-scores", "generation")
+    [root] = sent.named("analyze-cv")
     for span in (call, root):
         assert span.attributes["langfuse.observation.status_message"] == "key_rejected"
         assert span.attributes["langfuse.observation.level"] == "ERROR"
@@ -211,14 +219,58 @@ def test_old_traces_are_deleted_in_batches():
     assert asked[0]["to_start_time"] == now - timedelta(days=28)
 
 
+async def test_a_deletion_that_is_refused_is_logged_as_an_error(monkeypatch):
+    errors = []
+
+    async def stop_after_one_day(_seconds):
+        monkeypatch.setattr(tracing, "_client", None)
+
+    def refused(client, now):
+        raise PermissionError("traces:delete")
+
+    monkeypatch.setattr(tracing, "_client", object())
+    monkeypatch.setattr(tracing, "purge_old_traces", refused)
+    monkeypatch.setattr(tracing.asyncio, "sleep", stop_after_one_day)
+    monkeypatch.setattr(tracing.logger, "error", lambda message, **kwargs: errors.append(message))
+
+    await tracing.purge_daily()
+
+    assert len(errors) == 1
+
+
 @pytest.mark.parametrize(
     "settings",
     [
         {"langfuse_public_key": "pk"},
         {"langfuse_secret_key": "sk"},
-        {"langfuse_capture_content": True, "environment": "production", "web_app_url": "https://a.test"},
+        {
+            "langfuse_capture_content": True,
+            "environment": "production",
+            "web_app_url": "https://a.test",
+        },
     ],
 )
 def test_a_wrong_tracing_setup_is_refused_at_startup(settings):
     with pytest.raises(ValidationError):
         Settings(**{"langfuse_public_key": "", "langfuse_secret_key": "", **settings})
+
+
+def test_cached_and_thinking_tokens_are_counted_once():
+    """Langfuse prices each bucket: cached input and thinking leave input and output."""
+    answer = AIMessage(
+        content="",
+        usage_metadata={
+            "input_tokens": 100,
+            "output_tokens": 50,
+            "total_tokens": 150,
+            "input_token_details": {"cache_read": 30},
+            "output_token_details": {"reasoning": 20},
+        },
+    )
+    assert tracing.usage_of(answer) == {
+        "input": 70,
+        "cache_read_input_tokens": 30,
+        "output": 30,
+        "output_reasoning_tokens": 20,
+        "total": 150,
+    }

@@ -18,6 +18,7 @@ from typing import Any
 
 from langfuse import Langfuse, propagate_attributes
 from langfuse.span_filter import is_langfuse_span
+from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 
 from app.agents.state import UNUSABLE_ANSWER
@@ -62,7 +63,9 @@ def start(**options: Any) -> None:
             timeout=_SEND_TIMEOUT_SECONDS,
             # Its own provider, and only its own spans: nothing another library
             # records leaves with them.
-            tracer_provider=TracerProvider(),
+            tracer_provider=TracerProvider(
+                resource=Resource.create({"service.name": "cv-analyser-api"})
+            ),
             should_export_span=is_langfuse_span,
             **options,
         )
@@ -82,16 +85,35 @@ async def stop() -> None:
         logger.warning("Langfuse did not take the last traces", exc_info=exc)
 
 
+def usage_details(
+    *, input: int, output: int, total: int, cached: int = 0, reasoning: int = 0
+) -> dict[str, int]:
+    """
+    Tokens as Langfuse counts them: each in one bucket only.
+
+    LangChain counts cached tokens inside the input and thinking inside the
+    output; Langfuse wants them apart, or they would be priced twice.
+    """
+    details = {"input": input - cached, "output": output - reasoning, "total": total}
+    if cached:
+        details["cache_read_input_tokens"] = cached
+    if reasoning:
+        details["output_reasoning_tokens"] = reasoning
+    return details
+
+
 def usage_of(message: Any) -> dict[str, int] | None:
     """The tokens of an answer, when its service reports them."""
     usage = getattr(message, "usage_metadata", None)
     if not usage:
         return None
-    return {
-        "input": usage.get("input_tokens", 0),
-        "output": usage.get("output_tokens", 0),
-        "total": usage.get("total_tokens", 0),
-    }
+    return usage_details(
+        input=usage.get("input_tokens", 0),
+        output=usage.get("output_tokens", 0),
+        total=usage.get("total_tokens", 0),
+        cached=(usage.get("input_token_details") or {}).get("cache_read", 0),
+        reasoning=(usage.get("output_token_details") or {}).get("reasoning", 0),
+    )
 
 
 def _content(value: Any) -> Any:
@@ -154,11 +176,19 @@ class Span:
         *,
         usage: dict[str, int] | None = None,
         answer: str | None = None,
+        reasoning: str | None = None,
     ) -> None:
-        """Closes it with how it ended: a code, never the words of an error. Once only."""
+        """
+        Closes it with how it ended: a code, never the words of an error. Once only.
+
+        `answer` and `reasoning` go only where content may (see _content).
+        """
         if self._observation is None or self._ended:
             return
         self._ended = True
+        output: Any = answer
+        if answer is not None and reasoning:
+            output = {"role": "assistant", "content": answer, "reasoning": reasoning}
 
         level = "DEFAULT"
         if outcome != OK:
@@ -168,7 +198,7 @@ class Span:
             status_message=None if outcome == OK else outcome,
             metadata={"outcome": outcome},
             usage_details=usage,
-            output=_content(answer),
+            output=_content(output),
         )
         try:
             self._observation.end()
@@ -195,12 +225,14 @@ def start_trace(
     model: str,
     key: uuid.UUID | str | None = None,
     conversation_id: uuid.UUID | None = None,
+    input: Any = None,
 ) -> Span:
     """
     Opens the trace of one analysis, chat answer or summary.
 
     `key` is what the trace is found back by: its id is drawn from it. The user
-    is never named.
+    is never named. `input` is what the trace shows at a glance, where content
+    may go (see _content).
     """
     if _client is None:
         return NO_TRACE
@@ -218,7 +250,7 @@ def start_trace(
             context = {"trace_id": Langfuse.create_trace_id(seed=str(key))}
         with propagate_attributes(**attributes):
             observation = _client.start_observation(
-                name=name, trace_context=context, metadata=metadata
+                name=name, trace_context=context, metadata=metadata, input=_content(input)
             )
         return Span(observation, attributes)
     except Exception as exc:
@@ -258,5 +290,9 @@ async def purge_daily() -> None:
             )
             logger.info("Old Langfuse traces deleted", extra={"traces": deleted})
         except Exception as exc:
-            logger.warning("Old Langfuse traces could not be deleted", exc_info=exc)
+            # An error, not a warning: the privacy page promises this deletion.
+            logger.error(
+                "Old Langfuse traces could not be deleted: does the key have full access?",
+                exc_info=exc,
+            )
         await asyncio.sleep(_PURGE_EVERY_SECONDS)
