@@ -7,11 +7,12 @@ based on the analysis results.
 
 from typing import Literal
 
+from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.output_parsers import JsonOutputParser
 from pydantic import BaseModel, Field
 
-from app.agents.state import AnalyseState
+from app.agents.state import LLM_ATTEMPTS, UNUSABLE_ANSWER, AnalyseState
 from app.core.logging import get_logger
 from app.services.provider_service import ProviderService, provider_error_code
 
@@ -72,51 +73,44 @@ def _build_recommender_prompt(state: AnalyseState) -> str:
     )
 
 
-_FALLBACK_RECOMMENDATIONS: dict[str, list[dict]] = {
-    "fr": [
-        {
-            "type": "info",
-            "title": "Reprenez les mots de l'offre",
-            "description": "Ajoutez à vos missions les mots absents de votre CV, si vous les avez pratiqués.",
-            "impact": "high",
-        },
-        {
-            "type": "info",
-            "title": "Chiffrez vos réalisations",
-            "description": "Volume traité, fréquence, temps gagné : ajoutez des chiffres à vos expériences.",
-            "impact": "medium",
-        },
-    ],
-    "en": [
-        {
-            "type": "info",
-            "title": "Add missing keywords",
-            "description": "Include the keywords identified as missing, if you have used them.",
-            "impact": "high",
-        },
-        {
-            "type": "info",
-            "title": "Quantify your achievements",
-            "description": "Add numbers and metrics to your experience descriptions.",
-            "impact": "medium",
-        },
-    ],
-}
+def _read_recommendations(text: str) -> list[dict] | None:
+    """
+    The recommendations of an answer, or None when they cannot be read.
+
+    Read as written first, then without bold marks: small models put them around
+    values, which breaks the JSON.
+    """
+    for candidate in (text, text.replace("**", "")):
+        try:
+            parsed = JsonOutputParser().parse(candidate)
+        except OutputParserException:
+            continue
+        if (
+            isinstance(parsed, list)
+            and parsed
+            and all(
+                isinstance(item, dict) and item.get("title") and item.get("description")
+                for item in parsed
+            )
+        ):
+            return parsed
+    return None
 
 
 async def generate_recommendations_node(state: AnalyseState) -> dict:
     """
     LangGraph node: generates AI-powered recommendations.
 
-    A service that cannot be used stops the analysis; one that answers without
-    usable recommendations falls back to general advice.
+    A service that cannot be used stops the analysis. So does one that answers
+    twice without readable recommendations: general advice written here would
+    pass for the model's own.
 
     Args:
         state: Full pipeline state with all computed scores and keywords.
 
     Returns:
         State updates: recommendations list + SSE progress and result events —
-        or only the error when the service could not be used.
+        or only the error when no recommendation could be obtained.
     """
     language = state.get("language", "fr")
 
@@ -128,38 +122,46 @@ async def generate_recommendations_node(state: AnalyseState) -> dict:
         HumanMessage(content=_build_recommender_prompt(state)),
     ]
 
-    try:
-        llm = ProviderService.get_llm(
-            provider=state["provider"],
-            model=state["model"],
-            api_key=state["api_key"],
-            base_url=state.get("base_url", ""),
-        )
-        answer = await llm.ainvoke(messages)
-    except Exception as exc:
-        cause = provider_error_code(exc)
+    recommandations = None
+    for attempt in range(1, LLM_ATTEMPTS + 1):
+        try:
+            llm = ProviderService.get_llm(
+                provider=state["provider"],
+                model=state["model"],
+                api_key=state["api_key"],
+                base_url=state.get("base_url", ""),
+            )
+            answer = await llm.ainvoke(messages)
+        except Exception as exc:
+            cause = provider_error_code(exc)
+            logger.warning(
+                "Recommender LLM call failed — analysis stopped",
+                exc_info=exc,
+                extra={
+                    "provider": state.get("provider"),
+                    "model": state.get("model"),
+                    "cause": cause,
+                },
+            )
+            return {"error": cause, "failed_step": "recommendations"}
+
+        recommandations = _read_recommendations(answer.text)
+        if recommandations is not None:
+            break
+
+        # The answer itself is not logged: it may quote the CV.
         logger.warning(
-            "Recommender LLM call failed — analysis stopped",
-            exc_info=exc,
-            extra={"provider": state.get("provider"), "model": state.get("model"), "cause": cause},
+            "Recommender LLM answer without readable recommendations",
+            extra={
+                "provider": state.get("provider"),
+                "model": state.get("model"),
+                "attempt": attempt,
+                "answer_length": len(answer.text),
+            },
         )
-        return {"error": cause, "failed_step": "recommendations"}
 
-    try:
-        response = await JsonOutputParser(pydantic_object=Recommendation).ainvoke(answer)
-
-        if not isinstance(response, list) or not response:
-            raise ValueError(f"LLM returned no usable recommendations: {response!r}")
-        recommandations: list[dict] = response
-
-    except Exception as exc:
-        logger.warning(
-            "Recommender LLM answer unusable — using fallback recommendations",
-            exc_info=exc,
-        )
-        recommandations = _FALLBACK_RECOMMENDATIONS.get(
-            language, _FALLBACK_RECOMMENDATIONS["en"]
-        )
+    if recommandations is None:
+        return {"error": UNUSABLE_ANSWER, "failed_step": "recommendations"}
 
     progress_event = {
         "type": "progress",

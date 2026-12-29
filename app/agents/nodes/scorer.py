@@ -7,40 +7,27 @@ Uses the configured AI provider to semantically evaluate:
 - Computes a weighted global score
 """
 
+import re
+
+from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.output_parsers import JsonOutputParser
-from pydantic import BaseModel, Field
 
-from app.agents.state import AnalyseState
+from app.agents.state import LLM_ATTEMPTS, UNUSABLE_ANSWER, AnalyseState
 from app.core.logging import get_logger
 from app.services.provider_service import ProviderService, provider_error_code
 
 logger = get_logger(__name__)
 
-class ScoreReasoning(BaseModel):
-    competences: str = Field(..., description="Brief explanation of the competence score")
-    experience: str = Field(..., description="Brief explanation of the experience score")
+# What a model may wrap a key or its value in: spaces, quotes, bold marks.
+_MARKS = r"""[\s"'*`]*"""
 
-class ScoreResult(BaseModel):
-    score_competences: int = Field(default=70, ge=0, le=100, description="Technical skills score (0-100)" )
-    score_experience: int = Field(default=70, ge=0, le=100, description="Experience relevance score (0-100)")
-    reasoning: ScoreReasoning = Field(..., description="Reasoning behind the scores")
-
-def _build_scorer_system_prompt(language: str) -> str:
-    lang = "French" if language == "fr" else "English"
-    return f"""You are an expert HR analyst and ATS specialist.
+# Only the two numbers: every word asked on top is one more way to break the JSON.
+_SYSTEM_PROMPT = """You are an expert HR analyst and ATS specialist.
 Your task is to analyze the match between a CV and a job offer.
-IMPORTANT: All text values in the JSON (reasoning fields) MUST be written in {lang}.
 
-Respond ONLY with a valid JSON object in this exact format:
-{{
-    "score_competences": <integer 0-100>,
-    "score_experience": <integer 0-100>,
-    "reasoning": {{
-        "competences": "<brief explanation in {lang}>",
-        "experience": "<brief explanation in {lang}>"
-    }}
-}}
+Respond ONLY with a valid JSON object in this exact format, with no explanation and no markdown:
+{"score_competences": <integer 0-100>, "score_experience": <integer 0-100>}
 
 Scoring guidelines:
 - score_competences: How well the technical skills in the CV match the job requirements
@@ -60,8 +47,8 @@ def _coerce_score(value: object) -> int | None:
     Converts an LLM-provided score into a clamped 0-100 integer.
 
     LLMs sometimes answer with "85", 85.0, or the literal schema placeholder
-    "<integer 0-100>". Anything that is not a number is rejected so the caller
-    can fall back instead of silently scoring 0.
+    "<integer 0-100>". Anything that is not a number is rejected, so that it is
+    not mistaken for a score of 0.
 
     Args:
         value: Raw value taken from the parsed JSON response.
@@ -76,6 +63,35 @@ def _coerce_score(value: object) -> int | None:
     except ValueError:
         return None
     return max(0, min(100, score))
+
+
+def _find_score(text: str, name: str) -> int | None:
+    """The number written after a key, whatever surrounds it: quotes, bold marks."""
+    found = re.search(rf"{name}{_MARKS}[:=]{_MARKS}(\d+(?:\.\d+)?)", text)
+    return _coerce_score(found.group(1)) if found else None
+
+
+def _read_scores(text: str) -> tuple[int, int] | None:
+    """
+    The two scores of an answer, or None when one of them cannot be read.
+
+    Read as JSON first. Small models often break the JSON around scores they did
+    give, so each one is then looked for in the text itself.
+    """
+    try:
+        parsed = JsonOutputParser().parse(text)
+    except OutputParserException:
+        parsed = None
+
+    scores = []
+    for name in ("score_competences", "score_experience"):
+        score = _coerce_score(parsed.get(name)) if isinstance(parsed, dict) else None
+        if score is None:
+            score = _find_score(text, name)
+        if score is None:
+            return None
+        scores.append(score)
+    return scores[0], scores[1]
 
 
 def compute_global_score(
@@ -114,15 +130,15 @@ async def compute_score_node(state: AnalyseState) -> dict:
     skill and experience alignment.
 
     A service that cannot be used (refused key, unreachable, ...) stops the
-    analysis. One that answers without usable scores, as small models do,
-    falls back to ATS-based scoring.
+    analysis. So does one that answers twice without readable scores: a score
+    computed here would pass for the model's own.
 
     Args:
         state: Pipeline state with cv/job text, provider, model, api_key.
 
     Returns:
         State updates: competence score, experience score, global score, SSE event —
-        or only the error when the service could not be used.
+        or only the error when no score could be obtained.
     """
     # The messages are built directly rather than through ChatPromptTemplate:
     # from_messages() treats SystemMessage/HumanMessage instances as literal
@@ -130,47 +146,52 @@ async def compute_score_node(state: AnalyseState) -> dict:
     # instead of being replaced by the CV. Building them here also avoids
     # having to brace-escape CV text that may legitimately contain "{".
     messages = [
-        SystemMessage(content=_build_scorer_system_prompt(state.get("language", "fr"))),
+        SystemMessage(content=_SYSTEM_PROMPT),
         HumanMessage(content=_build_scorer_prompt(state["cv_text"], state["job_text"])),
     ]
 
-    try:
-        llm = ProviderService.get_llm(
-            provider=state["provider"],
-            model=state["model"],
-            api_key=state["api_key"],
-            base_url=state.get("base_url", ""),
-        )
+    scores = None
+    for attempt in range(1, LLM_ATTEMPTS + 1):
+        try:
+            llm = ProviderService.get_llm(
+                provider=state["provider"],
+                model=state["model"],
+                api_key=state["api_key"],
+                base_url=state.get("base_url", ""),
+            )
+            answer = await llm.ainvoke(messages)
+        except Exception as exc:
+            cause = provider_error_code(exc)
+            logger.warning(
+                "Scorer LLM call failed — analysis stopped",
+                exc_info=exc,
+                extra={
+                    "provider": state.get("provider"),
+                    "model": state.get("model"),
+                    "cause": cause,
+                },
+            )
+            return {"error": cause, "failed_step": "scoring"}
 
-        answer = await llm.ainvoke(messages)
-    except Exception as exc:
-        cause = provider_error_code(exc)
+        scores = _read_scores(answer.text)
+        if scores is not None:
+            break
+
+        # The answer itself is not logged: it may quote the CV.
         logger.warning(
-            "Scorer LLM call failed — analysis stopped",
-            exc_info=exc,
-            extra={"provider": state.get("provider"), "model": state.get("model"), "cause": cause},
+            "Scorer LLM answer without readable scores",
+            extra={
+                "provider": state.get("provider"),
+                "model": state.get("model"),
+                "attempt": attempt,
+                "answer_length": len(answer.text),
+            },
         )
-        return {"error": cause, "failed_step": "scoring"}
 
-    try:
-        response = await JsonOutputParser(pydantic_object=ScoreResult).ainvoke(answer)
+    if scores is None:
+        return {"error": UNUSABLE_ANSWER, "failed_step": "scoring"}
 
-        score_competences = _coerce_score(response.get("score_competences"))
-        score_experience = _coerce_score(response.get("score_experience"))
-
-        if score_competences is None or score_experience is None:
-            raise ValueError(f"LLM returned unusable scores: {response!r}")
-
-    except Exception as exc:
-        logger.warning(
-            "Scorer LLM answer unusable — using fallback scoring",
-            exc_info=exc,
-            extra={"provider": state.get("provider"), "model": state.get("model")},
-        )
-        # Fallback: derive competences from ATS, experience from partial ATS
-        score_competences = min(state.get("score_ats", 60) + 10, 100)
-        score_experience = max(state.get("score_ats", 60) - 5, 0)
-
+    score_competences, score_experience = scores
     score_global = compute_global_score(
         score_ats=state.get("score_ats", 0),
         score_competences=score_competences,

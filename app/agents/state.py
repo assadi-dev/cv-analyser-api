@@ -7,6 +7,12 @@ Each node reads from it, performs work, and returns updates to merge back.
 
 from typing import Any, TypedDict
 
+# Why an analysis stops when the service answers, but never with something usable.
+UNUSABLE_ANSWER = "unusable_answer"
+
+# One more try: a model that broke its answer once often gets it right next time.
+LLM_ATTEMPTS = 2
+
 
 class AnalyseState(TypedDict):
     """
@@ -99,8 +105,9 @@ class AnalyseState(TypedDict):
     # -------------------------------------------------------------------------
     error: str | None
     """
-    Why the AI service could not be used (an AIProviderTestError), None as long as
-    it answers. The pipeline stops there: scores nobody computed are not a result.
+    Why the analysis stopped: the AI service could not be used (an
+    AIProviderTestError), or gave no readable score or advice (UNUSABLE_ANSWER).
+    None as long as neither happened. What the model did not write is not a result.
     """
 
     failed_step: str | None

@@ -35,7 +35,7 @@ def _provider_error(cause: str, provider: str | None, step: str | None) -> dict[
         "type": "error",
         "message": "The AI service could not be used.",
         "error_code": "AI_PROVIDER_ERROR",
-        # An AIProviderTestError, for the client to word.
+        # An AIProviderTestError or "unusable_answer", for the client to word.
         "cause": cause,
         "provider": provider,
         "step": step,
