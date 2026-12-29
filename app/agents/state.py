@@ -5,7 +5,7 @@ AnalyseState is the shared mutable state that flows through all agent nodes.
 Each node reads from it, performs work, and returns updates to merge back.
 """
 
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 # Why an analysis stops when the service answers, but never with something usable.
 UNUSABLE_ANSWER = "unusable_answer"
@@ -25,6 +25,9 @@ class AnalyseState(TypedDict):
     # -------------------------------------------------------------------------
     # Input (set before graph execution)
     # -------------------------------------------------------------------------
+
+    trace: NotRequired[Any]
+    """Where the calls of this analysis are followed (app.core.tracing.Span)."""
 
     analyse_id: str | None
     """

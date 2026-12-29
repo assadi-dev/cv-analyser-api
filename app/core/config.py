@@ -129,6 +129,16 @@ class Settings(BaseSettings):
     chat_reply_reserve_tokens: int = Field(default=1_500, ge=0)
 
     # -------------------------------------------------------------------------
+    # Following the AI calls (Langfuse) — off without the two keys
+    # -------------------------------------------------------------------------
+    langfuse_public_key: str = Field(default="")
+    langfuse_secret_key: SecretStr = Field(default=SecretStr(""))
+    # The European region of Langfuse Cloud.
+    langfuse_base_url: str = Field(default="https://cloud.langfuse.com", pattern=r"^https?://[^/]+$")
+    # Sends the CV, the offer and the answers too: for made-up CVs, in development.
+    langfuse_capture_content: bool = Field(default=False)
+
+    # -------------------------------------------------------------------------
     # File storage
     # -------------------------------------------------------------------------
     upload_dir: str = Field(default="uploads")
@@ -188,6 +198,14 @@ class Settings(BaseSettings):
             raise ValueError("SMTP_SECURITY=none would send the SMTP password in clear")
         if self.environment != "development" and not self.web_app_url.startswith("https://"):
             raise ValueError("WEB_APP_URL must be the https address of the web app")
+        return self
+
+    @model_validator(mode="after")
+    def validate_tracing(self) -> Self:
+        if bool(self.langfuse_public_key) != bool(self.langfuse_secret_key.get_secret_value()):
+            raise ValueError("LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY go together")
+        if self.langfuse_capture_content and self.environment != "development":
+            raise ValueError("LANGFUSE_CAPTURE_CONTENT is for development only: it sends the CVs")
         return self
 
 

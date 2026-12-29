@@ -15,6 +15,7 @@ from langchain_core.output_parsers import JsonOutputParser
 
 from app.agents.state import LLM_ATTEMPTS, UNUSABLE_ANSWER, AnalyseState
 from app.core.logging import get_logger
+from app.core.tracing import NO_TRACE, OK, usage_of
 from app.services.provider_service import ProviderService, provider_error_code
 
 logger = get_logger(__name__)
@@ -152,6 +153,13 @@ async def compute_score_node(state: AnalyseState) -> dict:
 
     scores = None
     for attempt in range(1, LLM_ATTEMPTS + 1):
+        call = state.get("trace", NO_TRACE).generation(
+            "scoring",
+            provider=state["provider"],
+            model=state["model"],
+            attempt=attempt,
+            messages=messages,
+        )
         try:
             llm = ProviderService.get_llm(
                 provider=state["provider"],
@@ -171,9 +179,15 @@ async def compute_score_node(state: AnalyseState) -> dict:
                     "cause": cause,
                 },
             )
+            call.end(cause)
             return {"error": cause, "failed_step": "scoring"}
 
         scores = _read_scores(answer.text)
+        call.end(
+            OK if scores is not None else UNUSABLE_ANSWER,
+            usage=usage_of(answer),
+            answer=answer.text,
+        )
         if scores is not None:
             break
 

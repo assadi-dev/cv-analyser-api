@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.agents.state import LLM_ATTEMPTS, UNUSABLE_ANSWER, AnalyseState
 from app.core.logging import get_logger
+from app.core.tracing import NO_TRACE, OK, usage_of
 from app.services.provider_service import ProviderService, provider_error_code
 
 logger = get_logger(__name__)
@@ -130,6 +131,13 @@ async def generate_recommendations_node(state: AnalyseState) -> dict:
 
     recommandations = None
     for attempt in range(1, LLM_ATTEMPTS + 1):
+        call = state.get("trace", NO_TRACE).generation(
+            "recommendations",
+            provider=state["provider"],
+            model=state["model"],
+            attempt=attempt,
+            messages=messages,
+        )
         try:
             llm = ProviderService.get_llm(
                 provider=state["provider"],
@@ -149,9 +157,15 @@ async def generate_recommendations_node(state: AnalyseState) -> dict:
                     "cause": cause,
                 },
             )
+            call.end(cause)
             return {"error": cause, "failed_step": "recommendations"}
 
         recommandations = _read_recommendations(answer.text)
+        call.end(
+            OK if recommandations is not None else UNUSABLE_ANSWER,
+            usage=usage_of(answer),
+            answer=answer.text,
+        )
         if recommandations is not None:
             break
 

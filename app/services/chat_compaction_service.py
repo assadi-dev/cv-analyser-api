@@ -46,9 +46,10 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 from app.core.config import settings
 from app.core.database import AsyncSessionFactory
 from app.core.logging import get_logger
+from app.core.tracing import FAILED, OK, UNUSABLE_ANSWER, start_trace, usage_of
 from app.models.chat_message import ChatMessage
 from app.repositories.chat_conversation_repo import ChatConversationRepository
-from app.services.provider_service import ProviderService
+from app.services.provider_service import ProviderService, provider_error_code
 from app.services.token_usage_service import TokenUsageTracker
 
 logger = get_logger(__name__)
@@ -543,20 +544,46 @@ class ChatCompactionService:
         parser = JsonOutputParser()
         usage = TokenUsageTracker()
 
+        trace = start_trace(
+            "chat summary",
+            conversation_id=conversation_id,
+            provider=target.provider,
+            model=target.model,
+        )
+
         try:
             for attempt in range(1, _MAX_ATTEMPTS + 1):
-                response = await llm.ainvoke(messages, config=usage.config)
+                call = trace.generation(
+                    "chat summary",
+                    provider=target.provider,
+                    model=target.model,
+                    attempt=attempt,
+                    messages=messages,
+                )
                 try:
-                    return ConversationSummary.model_validate(parser.parse(response.text))
+                    response = await llm.ainvoke(messages, config=usage.config)
+                except Exception as exc:
+                    cause = provider_error_code(exc)
+                    call.end(cause)
+                    trace.end(cause)
+                    raise
+                try:
+                    summary = ConversationSummary.model_validate(parser.parse(response.text))
+                    call.end(usage=usage_of(response), answer=response.text)
+                    trace.end(OK)
+                    return summary
                 except (OutputParserException, ValidationError) as exc:
+                    call.end(UNUSABLE_ANSWER, usage=usage_of(response), answer=response.text)
                     logger.warning(
                         "Summarizer answer is not usable (attempt %d/%d)",
                         attempt,
                         _MAX_ATTEMPTS,
                         extra={"conversation_id": str(conversation_id), "error": str(exc)[:300]},
                     )
+            trace.end(UNUSABLE_ANSWER)
             return None
         finally:
+            trace.end(FAILED)
             usage.log(
                 logger,
                 "chat-compaction",

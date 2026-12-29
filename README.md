@@ -123,6 +123,18 @@ Outside development, an empty `SMTP_HOST` logs an error for each e-mail and writ
 
 A new account has no AI service: it stays empty until the user chooses one, in development too. Without a service, a model, or the key it needs, an analysis ends with an `error` event and a new conversation is refused with a 409. Both say what is missing: `service_missing`, `model_missing` or `key_missing`.
 
+## Following the AI calls
+
+Without the two Langfuse keys, nothing is sent and nothing changes. With them, [Langfuse](https://langfuse.com) receives, for each analysis, chat answer and conversation summary: the service, the model, the step, the duration, the tokens when the service reports them, and how it ended (`ok`, `unusable_answer`, `interrupted`, or why the service failed). Never the CV, the offer, the questions, the answers, the AI keys, nor who the user is.
+
+- **To set it up**: create a project in the European region of Langfuse Cloud and give the API `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. Update the privacy page of the web app first: it has to name Langfuse.
+- **To find an analysis**: its trace is named `analysis` and carries its id in the `id` metadata. The answers and summaries of a conversation share its id as session.
+- **Development and production** are told apart by the Langfuse environment, which is `ENVIRONMENT`.
+- **Retention**: the API deletes once a day the traces older than 28 days. The free plan only lists the last 30: a trace the API missed for two days running has to be deleted by hand.
+- **Texts**: `LANGFUSE_CAPTURE_CONTENT=true` sends them too, to try with made-up CVs. The API refuses to start with it outside development. Keys are never sent.
+
+The code writes each field itself (`app/core/tracing.py`): Langfuse's LangChain callback would copy the API key and the CV into the traces.
+
 ## Run tests
 ```bash
 uv run pytest tests/unit/ -v

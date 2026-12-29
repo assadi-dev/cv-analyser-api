@@ -38,6 +38,10 @@ os.environ["SMTP_USERNAME"] = ""
 os.environ["SMTP_PORT"] = "587"
 os.environ["SMTP_SECURITY"] = "starttls"
 os.environ["WEB_APP_URL"] = "http://localhost:3000"
+# Nor to Langfuse: the tests that read the traces set their own keys.
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""
+os.environ["LANGFUSE_SECRET_KEY"] = ""
+os.environ["LANGFUSE_CAPTURE_CONTENT"] = "false"
 os.environ.setdefault("SECRET_KEY", "test-secret-key-minimum-32-characters-long-for-testing")
 os.environ.setdefault("ENVIRONMENT", "development")
 

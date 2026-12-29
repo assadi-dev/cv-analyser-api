@@ -14,6 +14,7 @@ from app.core.config import settings
 from app.core.database import AsyncSessionFactory
 from app.core.exceptions import AIServiceNotConfiguredError, NotFoundError
 from app.core.logging import get_logger
+from app.core.tracing import INTERRUPTED, start_trace
 from app.models.chat_conversation import ChatConversation
 from app.models.chat_message import ChatMessage
 from app.repositories.analyse_repo import AnalyseRepository
@@ -28,7 +29,7 @@ from app.services.chat_compaction_service import (
     render_summary,
     run_in_background,
 )
-from app.services.provider_service import ProviderService
+from app.services.provider_service import ProviderService, provider_error_code
 from app.services.reasoning_service import ReasoningService, reasoning_text
 from app.services.token_usage_service import TokenUsageTracker
 
@@ -468,6 +469,20 @@ class ChatAgentService:
             content="",
         )
 
+        trace = start_trace(
+            "chat answer",
+            key=assistant_message_id,
+            conversation_id=conversation.id,
+            provider=conversation.ai_provider,
+            model=conversation.ai_model,
+        )
+        call = trace.generation(
+            "chat answer",
+            provider=conversation.ai_provider,
+            model=conversation.ai_model,
+            messages=[*initial_state["messages"], HumanMessage(content=question)],
+        )
+
         try:
             # stream_mode="messages" : chaque token produit par le LLM dans un nœud
             # remonte ici sous la forme (chunk, metadata), sans attendre la fin du graphe.
@@ -497,6 +512,8 @@ class ChatAgentService:
                 if not text:
                     continue
 
+                if not accumulated:
+                    call.first_token()
                 accumulated += text
 
                 yield _chat_event(
@@ -532,6 +549,25 @@ class ChatAgentService:
                     reasoning_tokens=usage.reasoning_tokens,
                 )
             raise
+        except Exception as exc:
+            cause = provider_error_code(exc)
+            call.end(cause)
+            trace.end(cause)
+            raise
+        else:
+            tokens = None
+            if usage.reported:
+                tokens = {
+                    "input": usage.input_tokens,
+                    "output": usage.output_tokens,
+                    "total": usage.total_tokens,
+                }
+            call.end(usage=tokens, answer=accumulated)
+            trace.end()
+        finally:
+            # Only if nothing closed them: the client hung up.
+            call.end(INTERRUPTED)
+            trace.end(INTERRUPTED)
 
         # No `except Exception: await self.db.rollback()` here, deliberately.
         # An LLM failure unwinds LangGraph's own anyio task group, and touching

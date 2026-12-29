@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.graph import analyse_graph
 from app.core.exceptions import AIProviderError
 from app.core.logging import get_logger
+from app.core.tracing import INTERRUPTED, OK, start_trace
 from app.models.analyse import Analyse
 from app.models.candidature import Candidature
 from app.repositories.analyse_repo import AnalyseRepository
@@ -199,16 +200,25 @@ class AnalyseService:
         yielded_event_count = 0
         # Sums the tokens of every LLM call in the graph (scoring, recommendations).
         usage = TokenUsageTracker()
+        trace = start_trace(
+            "analysis", key=analyse_id, provider=preference.ai_provider, model=preference.ai_model
+        )
+        initial_state["trace"] = trace
 
-        async for step_output in analyse_graph.astream(initial_state, config=usage.config):
-            for updates in step_output.values():
-                # Each node accumulates all previous events + its own new ones.
-                # Slice from where we left off to yield only the new ones.
-                all_events: list[dict] = updates.get("stream_events", [])
-                for event in all_events[yielded_event_count:]:
-                    yield {**event, "analyse_id": analyse_id}
-                yielded_event_count = max(yielded_event_count, len(all_events))
-                final_state.update(updates)
+        try:
+            async for step_output in analyse_graph.astream(initial_state, config=usage.config):
+                for updates in step_output.values():
+                    # Each node accumulates all previous events + its own new ones.
+                    # Slice from where we left off to yield only the new ones.
+                    all_events: list[dict] = updates.get("stream_events", [])
+                    for event in all_events[yielded_event_count:]:
+                        yield {**event, "analyse_id": analyse_id}
+                    yielded_event_count = max(yielded_event_count, len(all_events))
+                    final_state.update(updates)
+            trace.end(final_state.get("error") or OK)
+        finally:
+            # Only if nothing closed it: the client left, or a node raised.
+            trace.end(INTERRUPTED)
 
         usage.log(
             logger,

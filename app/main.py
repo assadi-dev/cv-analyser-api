@@ -5,6 +5,7 @@ Configures the app, registers routers, exception handlers,
 and lifecycle events (startup / shutdown).
 """
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator
@@ -13,6 +14,7 @@ from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
+from app.core import tracing
 from app.core.config import settings
 from app.core.database import connect_db, disconnect_db
 from app.core.dependencies import require_confirmed_email
@@ -37,11 +39,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     Path(settings.log_dir).mkdir(parents=True, exist_ok=True)
     await connect_db()
+    tracing.start()
+    purge = asyncio.create_task(tracing.purge_daily())
 
     yield
 
     # Shutdown
     logger.info(f"Shutting down {settings.app_name}")
+    purge.cancel()
+    await tracing.stop()
     await disconnect_db()
 
 
