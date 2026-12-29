@@ -17,17 +17,13 @@ class Credentials(AppBaseModel):
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
 
 
-class RegisterRequest(Credentials):
-    """A new account. The password follows the rules shown by the sign-up form."""
+Email = Annotated[
+    EmailStr, StringConstraints(strip_whitespace=True, max_length=255, to_lower=True)
+]
 
-    email: Annotated[
-        EmailStr, StringConstraints(strip_whitespace=True, max_length=255, to_lower=True)
-    ]
-    first_name: Name
-    last_name: Name
-    professional_title: Annotated[
-        str, StringConstraints(strip_whitespace=True, max_length=200)
-    ] | None = None
+
+class NewPassword(Credentials):
+    """The password follows the rules shown by the forms of the web app."""
 
     @field_validator("password")
     @classmethod
@@ -42,11 +38,30 @@ class RegisterRequest(Credentials):
         return value
 
 
+class RegisterRequest(NewPassword):
+    """A new account."""
+
+    email: Email
+    first_name: Name
+    last_name: Name
+    professional_title: Annotated[
+        str, StringConstraints(strip_whitespace=True, max_length=200)
+    ] | None = None
+
+
 class LoginRequest(Credentials):
     # Not checked as an address: whatever is wrong with it, the answer is the same.
     email: Annotated[
         str, StringConstraints(strip_whitespace=True, max_length=255, to_lower=True)
     ]
+
+
+class ForgotPasswordRequest(AppBaseModel):
+    email: Email
+
+
+class ResetPasswordRequest(NewPassword):
+    token: str = Field(max_length=128, description="The one in the link of the e-mail")
 
 
 class GoogleLoginRequest(AppBaseModel):

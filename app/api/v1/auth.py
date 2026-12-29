@@ -4,9 +4,10 @@ Auth router: accounts and sessions, for the web app and a mobile app alike.
 
 import secrets
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -15,12 +16,20 @@ from app.core.dependencies import get_current_user_id
 from app.core.rate_limit import AttemptLimiter
 from app.schemas.auth import (
     AuthTokens,
+    ForgotPasswordRequest,
     GoogleLoginRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
+    ResetPasswordRequest,
 )
+from app.schemas.common import MessageResponse
 from app.services.auth_service import AuthService
+from app.services.password_reset_service import (
+    PasswordResetService,
+    send_password_changed,
+    send_reset_link,
+)
 from app.services.session_service import SessionService
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
@@ -31,6 +40,8 @@ _WINDOW_SECONDS = 15 * 60
 account_attempts = AttemptLimiter(limit=5, window_seconds=_WINDOW_SECONDS)
 # Many accounts being tried, or created, from one place.
 address_attempts = AttemptLimiter(limit=50, window_seconds=_WINDOW_SECONDS)
+# E-mails sent to one person, who may not have asked for them.
+link_requests = AttemptLimiter(limit=3, window_seconds=_WINDOW_SECONDS)
 
 
 def client_address(
@@ -103,6 +114,51 @@ async def login_with_google(
     tokens = await AuthService(db).login_with_google(body.id_token)
     address_attempts.undo(address)
     return tokens
+
+
+@router.post(
+    "/forgot-password",
+    response_model=MessageResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Ask for a link to choose a new password",
+    description=(
+        "Always gives the same answer, before looking for the account. Only an account created "
+        "with an e-mail and a password receives a link, which works once and for one hour."
+    ),
+)
+async def forgot_password(
+    body: ForgotPasswordRequest,
+    tasks: BackgroundTasks,
+    address: str = Depends(client_address),
+) -> MessageResponse:
+    address_attempts.hit(address)
+    link_requests.hit(f"{address} {body.email}")
+    tasks.add_task(send_reset_link, body.email)
+    return MessageResponse(
+        message="If an account exists for this email, a reset link will be sent."
+    )
+
+
+@router.post(
+    "/reset-password",
+    response_model=MessageResponse,
+    summary="Choose a new password",
+    description=(
+        "Takes the token of the link. Every device is signed out, and access tokens still "
+        "work until they expire, a few minutes later."
+    ),
+)
+async def reset_password(
+    body: ResetPasswordRequest,
+    tasks: BackgroundTasks,
+    address: str = Depends(client_address),
+    db: AsyncSession = Depends(get_db),
+) -> MessageResponse:
+    address_attempts.hit(address)
+    user = await PasswordResetService(db).reset(body.token, body.password)
+    address_attempts.undo(address)
+    tasks.add_task(send_password_changed, user.email, user.first_name, datetime.now(UTC))
+    return MessageResponse(message="Password updated successfully")
 
 
 @router.post(

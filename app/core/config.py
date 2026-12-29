@@ -89,6 +89,8 @@ class Settings(BaseSettings):
     # -------------------------------------------------------------------------
     # E-mails
     # -------------------------------------------------------------------------
+    # Where the links of the e-mails lead.
+    web_app_url: str = Field(default="http://localhost:3000", pattern=r"^https?://[^/]+$")
     # Empty: nothing is sent. In development the e-mails are written to MAIL_DIR.
     smtp_host: str = Field(default="")
     smtp_port: int = Field(default=587, ge=1, le=65535)
@@ -178,12 +180,14 @@ class Settings(BaseSettings):
         return v
 
     @model_validator(mode="after")
-    def validate_smtp(self) -> Self:
+    def validate_emails(self) -> Self:
         """A half-filled setup is refused at startup, not at the first e-mail."""
         if self.smtp_host and not self.mail_from:
             raise ValueError("MAIL_FROM is required with SMTP_HOST")
         if self.smtp_username and self.smtp_security == "none":
             raise ValueError("SMTP_SECURITY=none would send the SMTP password in clear")
+        if self.environment != "development" and not self.web_app_url.startswith("https://"):
+            raise ValueError("WEB_APP_URL must be the https address of the web app")
         return self
 
 

@@ -46,6 +46,14 @@ class BadRequestError(AppError):
     error_code = "BAD_REQUEST"
 
 
+class InvalidResetLinkError(BadRequestError):
+    """Unknown, expired or already used: the answer never says which one."""
+    error_code = "INVALID_RESET_LINK"
+
+    def __init__(self) -> None:
+        super().__init__(detail="This reset link is invalid or has expired")
+
+
 class ValidationError(AppError):
     """Request body failed schema validation."""
     status_code = 422

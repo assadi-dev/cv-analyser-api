@@ -1,5 +1,6 @@
 """The e-mails sent to users, by SMTP. Their texts are in app/templates/emails."""
 
+import asyncio
 import smtplib
 import ssl
 from datetime import UTC, datetime
@@ -18,6 +19,8 @@ from app.core.logging import get_logger
 logger = get_logger(__name__)
 
 _TIMEOUT_SECONDS = 10
+# Between one attempt and the next, when the mail server is busy or out of reach.
+_RETRY_DELAYS = (2, 10)
 _PARIS = ZoneInfo("Europe/Paris")
 _MONTHS = (
     "janvier", "février", "mars", "avril", "mai", "juin", "juillet",
@@ -45,7 +48,7 @@ def _in_french(moment: datetime) -> str:
 class MailService:
     """
     Each method answers whether the e-mail left. None raises: what the user was doing
-    must succeed without it. A mail server can take seconds to answer, so call them
+    must succeed without it. Three attempts can take most of a minute, so call them
     from a background task, once the change is saved.
     """
 
@@ -81,7 +84,7 @@ class MailService:
             html = _templates.get_template(f"{template}.html").render(values).lstrip()
             text = _templates.get_template(f"{template}.txt").render(values)
             if settings.smtp_host:
-                await run_in_threadpool(_deliver, _message(subject, to, text, html))
+                await _deliver_or_retry(_message(subject, to, text, html))
             elif settings.environment == "development":
                 path = await run_in_threadpool(_write, template, html)
                 logger.info(f"E-mail not sent, written to {path}")
@@ -117,6 +120,27 @@ def _message(subject: str, to: str, text: str, html: str) -> EmailMessage:
     message.set_content(text)
     message.add_alternative(html, subtype="html")
     return message
+
+
+async def _deliver_or_retry(message: EmailMessage) -> None:
+    """The same message each time: a mailbox that gets it twice can tell from its id."""
+    for delay in _RETRY_DELAYS:
+        try:
+            return await run_in_threadpool(_deliver, message)
+        except OSError as exc:
+            if _is_final(exc):
+                raise
+        await asyncio.sleep(delay)
+    await run_in_threadpool(_deliver, message)
+
+
+def _is_final(exc: OSError) -> bool:
+    """In SMTP, a code from 500 means no: a wrong password, an address that does not exist."""
+    if isinstance(exc, smtplib.SMTPRecipientsRefused):
+        return all(code >= 500 for code, _ in exc.recipients.values())
+    if isinstance(exc, smtplib.SMTPResponseException):
+        return exc.smtp_code >= 500
+    return isinstance(exc, smtplib.SMTPNotSupportedError)
 
 
 def _deliver(message: EmailMessage) -> None:

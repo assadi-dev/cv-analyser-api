@@ -3,7 +3,7 @@ Integration tests for account removal.
 
 Removing an account has to leave nothing of the user behind: every row they
 own, every file they uploaded — and nothing of anybody else's touched. The
-rows live in thirteen tables spread over three levels (user -> candidature ->
+rows live in fifteen tables spread over three levels (user -> candidature ->
 contact, user -> conversation -> message, ...), and the files in a folder the
 database knows nothing about, so a regression here is silent: the request
 still answers 200 while personal data stays in the database or on disk.
@@ -36,6 +36,7 @@ from app.models import (
     Goal,
     JobBoard,
     Kanban,
+    PasswordReset,
     Preference,
     User,
 )
@@ -65,6 +66,14 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
             user_id=user.id,
             refresh_token_hash="0" * 64,
             expires_at=datetime.now(UTC) + timedelta(days=30),
+        )
+    )
+
+    session.add(
+        PasswordReset(
+            user_id=user.id,
+            token_hash=uuid.uuid4().hex * 2,
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
         )
     )
 
@@ -180,6 +189,9 @@ async def rows_of(session, user_id: uuid.UUID) -> dict[str, int]:
         ),
         "goals": await count(session, Goal, Goal.user_id == user_id),
         "auth_sessions": await count(session, AuthSession, AuthSession.user_id == user_id),
+        "password_resets": await count(
+            session, PasswordReset, PasswordReset.user_id == user_id
+        ),
         "job_boards": await count(session, JobBoard, JobBoard.user_id == user_id),
         "favorite_job_boards": await count(
             session, FavoriteJobBoard, FavoriteJobBoard.user_id == user_id
@@ -216,6 +228,7 @@ class TestRemoveUser:
             "candidature_status_events": 0,
             "goals": 0,
             "auth_sessions": 0,
+            "password_resets": 0,
             "job_boards": 0,
             "favorite_job_boards": 0,
         }
@@ -320,6 +333,7 @@ def test_every_table_is_covered():
         "candidature_status_events",
         "goals",
         "auth_sessions",
+        "password_resets",
         "job_boards",
         "favorite_job_boards",
     }

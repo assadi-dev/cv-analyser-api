@@ -20,6 +20,7 @@ class FakeServer:
 
     calls: list = []
     refusal: Exception | None = None
+    refused_attempts: float = float("inf")
 
     def __init__(self, host, port, timeout, **options):
         self.calls.append((type(self).__name__, host, port))
@@ -37,7 +38,8 @@ class FakeServer:
         self.calls.append(("login", username, password))
 
     def send_message(self, message):
-        if self.refusal:
+        self.calls.append("send")
+        if self.refusal and self.calls.count("send") <= self.refused_attempts:
             raise self.refusal
         self.calls.append(message)
 
@@ -50,6 +52,8 @@ class FakeTlsServer(FakeServer):
 def smtp(monkeypatch):
     monkeypatch.setattr(FakeServer, "calls", [])
     monkeypatch.setattr(FakeServer, "refusal", None)
+    monkeypatch.setattr(FakeServer, "refused_attempts", float("inf"))
+    monkeypatch.setattr(mail_service, "_RETRY_DELAYS", (0, 0))
     monkeypatch.setattr(smtplib, "SMTP", FakeServer)
     monkeypatch.setattr(smtplib, "SMTP_SSL", FakeTlsServer)
     for name, value in {
@@ -84,6 +88,7 @@ async def test_leaves_by_smtp_in_both_versions(smtp):
         ("FakeServer", "smtp.example.test", 587),
         "starttls",
         ("login", "matchcv", "sesame"),
+        "send",
     ]
     assert message["To"] == TO
     assert message["From"] == "MatchCV <no-reply@example.test>"
@@ -159,6 +164,30 @@ async def test_a_failure_is_logged_and_not_raised(smtp, logged, refusal):
     assert TO not in written and URL not in written and "sesame" not in written
 
 
+@pytest.mark.parametrize(
+    ("refusal", "attempts"),
+    [
+        (TimeoutError("timed out"), 3),
+        (smtplib.SMTPServerDisconnected("bye"), 3),
+        (smtplib.SMTPRecipientsRefused({TO: (451, b"later")}), 3),
+        (smtplib.SMTPDataError(554, b"spam"), 1),
+        (smtplib.SMTPRecipientsRefused({TO: (550, b"unknown")}), 1),
+        (smtplib.SMTPAuthenticationError(535, b"no"), 1),
+    ],
+)
+async def test_tries_again_unless_the_answer_is_no(smtp, refusal, attempts):
+    smtp.refusal = refusal
+    assert await MailService().send_verification(TO, "Camille", URL) is False
+    assert smtp.calls.count("send") == attempts
+
+
+async def test_a_second_attempt_can_succeed(smtp, logged):
+    smtp.refusal, smtp.refused_attempts = TimeoutError("timed out"), 1
+    assert await MailService().send_verification(TO, "Camille", URL) is True
+    assert smtp.calls[-1]["To"] == TO
+    assert not [record for record in logged.records if record.levelname == "ERROR"]
+
+
 async def test_without_a_server_development_writes_a_file(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "mail_dir", str(tmp_path / "mails"))
     assert await MailService().send_password_reset(TO, "Camille", URL) is True
@@ -182,6 +211,8 @@ async def test_without_a_server_production_writes_nothing(monkeypatch, tmp_path,
     [
         {"smtp_host": "smtp.example.test", "mail_from": ""},
         {"smtp_username": "matchcv", "smtp_security": "none"},
+        {"environment": "production", "web_app_url": "http://localhost:3000"},
+        {"web_app_url": "http://localhost:3000/"},
     ],
 )
 def test_a_half_filled_setup_is_refused(values):

@@ -15,6 +15,7 @@ from app.models.cv import CV
 from app.models.goal import Goal
 from app.models.job_board import FavoriteJobBoard, JobBoard
 from app.models.kanban import Kanban
+from app.models.password_reset import PasswordReset
 from app.models.preference import Preference
 from app.models.user import User
 
@@ -31,6 +32,7 @@ __all__ = [
     "CandidatureStatusEvent",
     "Goal",
     "AuthSession",
+    "PasswordReset",
     "FavoriteJobBoard",
     "JobBoard",
 ]

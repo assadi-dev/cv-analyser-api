@@ -66,11 +66,22 @@ The API owns the accounts and the sessions. Every client works the same way:
 | `POST /refresh` | Trades the refresh token for a new pair |
 | `POST /logout` | Signs this device out |
 | `POST /logout-all` | Signs every device out |
+| `POST /forgot-password` | Sends a link to choose a new password |
+| `POST /reset-password` | Sets the new password with the token of that link, and signs every device out |
 
 - Send the access token as `Authorization: Bearer …`. It lasts 15 minutes, and still works until then after a sign-out.
 - A refresh token lasts 30 days and works **once**. Sending a used one closes the session, so a client must never renew twice at the same time.
 - After 5 failed sign-ins on one account in 15 minutes, the API answers 429 and says how long to wait in `retry_after`. The count is kept in memory: it needs a shared store before running several processes.
 - The web app signs its visitors in from its own server. Give both the same `WEB_SERVER_KEY`, so that the API counts the attempts of each visitor (`X-Visitor-Address`) and not those of the whole site. The address is ignored without the right key.
+
+### Forgotten password
+
+- `POST /forgot-password` always answers the same 202, before the account is looked up. The search and the e-mail come after the answer, so neither its text nor its delay tells whether an account exists.
+- The link is sent only to an active account created with an e-mail and a password (`users.auth_provider = "email"`). A Google account is ignored.
+- A link lasts one hour and works once. Asking again replaces the previous one. Only its hash is stored, in `password_resets`.
+- One address can be asked for 3 times in 15 minutes by the same visitor, then the API answers 429.
+- After the change, an e-mail tells the owner of the account.
+- The links open the web app at `WEB_APP_URL`, `http://localhost:3000` by default. Outside development it must be an `https` address.
 
 ### Google
 
@@ -89,6 +100,8 @@ The web app is a client like any other: better-auth only keeps the session of th
 ## E-mails
 
 `app/services/mail_service.py` sends them, in French, as HTML and plain text. Their texts are in `app/templates/emails`. A failure is logged and never stops what the user was doing.
+
+An e-mail gets three attempts, after 2 then 10 seconds, except when the server refuses it for good. They run in the API process: an e-mail waiting for its next attempt is lost if the API stops.
 
 - **In development**, leave `SMTP_HOST` empty: nothing is sent. Each e-mail is written to the `mails` folder, and the console gives its path to open in a browser.
 - **To send them**, set `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `MAIL_FROM` with the values of any SMTP provider. The connection uses STARTTLS on port 587; set `SMTP_SECURITY=tls` and `SMTP_PORT=465` for a provider that asks for TLS from the start. The domain of `MAIL_FROM` must be allowed by the provider (SPF and DKIM), or the e-mails land in spam.
