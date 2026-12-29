@@ -192,17 +192,21 @@ async def _stream_reply(state: AgentChatState, messages: list):
     return response
 
 
+def build_messages(state: AgentChatState) -> list:
+  """What the model is sent: the history is inside the system prompt."""
+  return [
+      SystemMessage(content=build_system_prompt(state)),
+      HumanMessage(content=state["user_message"]),
+  ]
+
+
 async def resume_recommendation_node(state: AgentChatState) -> dict:
   """
   Répond à la question de l'utilisateur en se basant sur le CV, l'offre,
   le score et les recommandations déjà calculés.
   """
-  user_message = HumanMessage(content=state["user_message"])
-
-  messages = [
-      SystemMessage(content=build_system_prompt(state)),
-      user_message,
-  ]
+  messages = build_messages(state)
+  user_message = messages[-1]
 
   response = await _stream_reply(state, messages)
 

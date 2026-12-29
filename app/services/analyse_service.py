@@ -15,16 +15,17 @@ from typing import Any
 from cryptography.fernet import InvalidToken
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.graph import analyse_graph
+from app.agents.graph import RESULTS, analyse_graph, pick
 from app.core.exceptions import AIProviderError
 from app.core.logging import get_logger
-from app.core.tracing import INTERRUPTED, OK, start_trace
+from app.core.tracing import INTERRUPTED, OK, captures_content, start_trace
 from app.models.analyse import Analyse
 from app.models.candidature import Candidature
 from app.repositories.analyse_repo import AnalyseRepository
 from app.repositories.user_repo import UserRepository
 from app.schemas.analyse import AnalyseRequest
 from app.services.provider_service import ProviderService
+from app.services.reasoning_service import ReasoningService
 from app.services.token_usage_service import TokenUsageTracker
 
 logger = get_logger(__name__)
@@ -115,6 +116,20 @@ class AnalyseService:
         ):
             yield event
 
+    @staticmethod
+    async def _shows_thinking(preference: Preference) -> bool:
+        """
+        Whether to ask for the thinking, to read it in the trace.
+
+        For Ollama only: its thinking models think here anyway, and asking merely
+        gives the text back. Elsewhere it would change the answer and its price.
+        """
+        if not captures_content() or preference.ai_provider != "ollama":
+            return False
+        return await ReasoningService().supports_reasoning(
+            "ollama", preference.ai_model, preference.ai_base_url or ""
+        )
+
     async def _run(
         self,
         *,
@@ -201,9 +216,14 @@ class AnalyseService:
         # Sums the tokens of every LLM call in the graph (scoring, recommendations).
         usage = TokenUsageTracker()
         trace = start_trace(
-            "analyze-cv", key=analyse_id, provider=preference.ai_provider, model=preference.ai_model
+            "analyze-cv",
+            key=analyse_id,
+            provider=preference.ai_provider,
+            model=preference.ai_model,
+            input={"cv_text": cv_text, "job_text": job_description},
         )
         initial_state["trace"] = trace
+        initial_state["reasoning"] = await self._shows_thinking(preference)
 
         try:
             async for step_output in analyse_graph.astream(initial_state, config=usage.config):
@@ -215,7 +235,7 @@ class AnalyseService:
                         yield {**event, "analyse_id": analyse_id}
                     yielded_event_count = max(yielded_event_count, len(all_events))
                     final_state.update(updates)
-            trace.end(final_state.get("error") or OK)
+            trace.end(final_state.get("error") or OK, answer=pick(final_state, RESULTS))
         finally:
             # Only if nothing closed it: the client left, or a node raised.
             trace.end(INTERRUPTED)

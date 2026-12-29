@@ -9,7 +9,12 @@ import anyio
 from langchain_core.messages import AIMessage, AIMessageChunk, BaseMessage, HumanMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agents.agent_chat import AgentChatState, agent_chat_graph, build_system_prompt
+from app.agents.agent_chat import (
+    AgentChatState,
+    agent_chat_graph,
+    build_messages,
+    build_system_prompt,
+)
 from app.core.config import settings
 from app.core.database import AsyncSessionFactory
 from app.core.exceptions import AIServiceNotConfiguredError, NotFoundError
@@ -481,7 +486,7 @@ class ChatAgentService:
             "generate-answer",
             provider=conversation.ai_provider,
             model=conversation.ai_model,
-            messages=[*initial_state["messages"], HumanMessage(content=question)],
+            messages=build_messages(initial_state),
         )
 
         try:
@@ -569,8 +574,8 @@ class ChatAgentService:
             trace.end(answer=accumulated)
         finally:
             # Only if nothing closed them: the client hung up.
-            call.end(INTERRUPTED)
-            trace.end(INTERRUPTED)
+            call.end(INTERRUPTED, answer=accumulated, reasoning=thought)
+            trace.end(INTERRUPTED, answer=accumulated)
 
         # No `except Exception: await self.db.rollback()` here, deliberately.
         # An LLM failure unwinds LangGraph's own anyio task group, and touching

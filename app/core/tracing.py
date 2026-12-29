@@ -16,6 +16,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from langchain_core.messages import BaseMessage
 from langfuse import Langfuse, propagate_attributes
 from langfuse.span_filter import is_langfuse_span
 from opentelemetry.sdk.resources import Resource
@@ -24,6 +25,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from app.agents.state import UNUSABLE_ANSWER
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.services.reasoning_service import reasoning_text
 
 logger = get_logger(__name__)
 
@@ -116,14 +118,33 @@ def usage_of(message: Any) -> dict[str, int] | None:
     )
 
 
+def captures_content() -> bool:
+    """Whether the texts are sent too: development only, and only when asked."""
+    return _client is not None and settings.langfuse_capture_content
+
+
+# LangChain's names for the roles Langfuse knows.
+_ROLES = {"human": "user", "ai": "assistant"}
+
+
+def _said(role: str, text: str, thinking: str = "") -> dict[str, Any]:
+    """One message as Langfuse reads it. Thinking goes in a block of its own."""
+    if not thinking:
+        return {"role": role, "content": text}
+    return {
+        "role": role,
+        "content": [{"type": "thinking", "thinking": thinking}, {"type": "text", "text": text}],
+    }
+
+
 def _content(value: Any) -> Any:
-    """Messages as plain role and text, or None where content stays here."""
-    if value is None or not settings.langfuse_capture_content:
+    """What to show of a value, or None where content stays here."""
+    if value is None or not captures_content():
         return None
+    if isinstance(value, BaseMessage):
+        return _said(_ROLES.get(value.type, value.type), value.text, reasoning_text(value))
     if isinstance(value, list):
-        return [
-            {"role": getattr(m, "type", ""), "content": getattr(m, "content", "")} for m in value
-        ]
+        return [_content(item) for item in value]
     return value
 
 
@@ -136,8 +157,8 @@ class Span:
         self._attributes = attributes or {}
         self._ended = False
 
-    def step(self, name: str) -> "Span":
-        return self._child(name=name, as_type="span")
+    def step(self, name: str, *, input: Any = None) -> "Span":
+        return self._child(name=name, as_type="span", input=_content(input))
 
     def generation(
         self,
@@ -175,20 +196,20 @@ class Span:
         outcome: str = OK,
         *,
         usage: dict[str, int] | None = None,
-        answer: str | None = None,
-        reasoning: str | None = None,
+        answer: Any = None,
+        reasoning: str = "",
     ) -> None:
         """
         Closes it with how it ended: a code, never the words of an error. Once only.
 
-        `answer` and `reasoning` go only where content may (see _content).
+        `answer` goes only where content may (see _content): a message, a text or
+        plain values. `reasoning` is for a streamed text, whose thinking came apart.
         """
         if self._observation is None or self._ended:
             return
         self._ended = True
-        output: Any = answer
-        if answer is not None and reasoning:
-            output = {"role": "assistant", "content": answer, "reasoning": reasoning}
+        if reasoning:
+            answer = _said("assistant", answer or "", reasoning)
 
         level = "DEFAULT"
         if outcome != OK:
@@ -198,7 +219,7 @@ class Span:
             status_message=None if outcome == OK else outcome,
             metadata={"outcome": outcome},
             usage_details=usage,
-            output=_content(output),
+            output=_content(answer),
         )
         try:
             self._observation.end()

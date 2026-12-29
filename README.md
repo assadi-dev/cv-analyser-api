@@ -131,7 +131,7 @@ Without the two Langfuse keys, nothing is sent and nothing changes. With them, [
 - **To find an analysis**: its trace is named `analyze-cv` and carries its id in the `id` metadata. A chat answer is `answer-question`, a summary `summarize-conversation`; those of a conversation share its id as session. Cached input and thinking tokens are counted apart (`cache_read_input_tokens`, `output_reasoning_tokens`).
 - **Development and production** are told apart by the Langfuse environment, which is `ENVIRONMENT`.
 - **Retention**: the API deletes once a day the traces older than 28 days. The free plan only lists the last 30: a trace the API missed for two days running has to be deleted by hand.
-- **Texts**: `LANGFUSE_CAPTURE_CONTENT=true` sends them too, to try with made-up CVs. The API refuses to start with it outside development. Keys are never sent.
+- **Texts**: `LANGFUSE_CAPTURE_CONTENT=true` sends them too, to try with made-up CVs: what each step reads and gives, the messages sent to the model, its answer, and its thinking when the service returns it. An analysis asks for that thinking only from Ollama models that think anyway. Restart the API after changing it; it refuses to start with it outside development. Keys are never sent.
 
 The code writes each field itself (`app/core/tracing.py`): Langfuse's LangChain callback would copy the API key and the CV into the traces.
 

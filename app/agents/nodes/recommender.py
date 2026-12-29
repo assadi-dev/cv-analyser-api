@@ -144,6 +144,7 @@ async def generate_recommendations_node(state: AnalyseState) -> dict:
                 model=state["model"],
                 api_key=state["api_key"],
                 base_url=state.get("base_url", ""),
+                reasoning=state.get("reasoning", False),
             )
             answer = await llm.ainvoke(messages)
         except Exception as exc:
@@ -164,7 +165,7 @@ async def generate_recommendations_node(state: AnalyseState) -> dict:
         call.end(
             OK if recommandations is not None else UNUSABLE_ANSWER,
             usage=usage_of(answer),
-            answer=answer.text,
+            answer=answer,
         )
         if recommandations is not None:
             break

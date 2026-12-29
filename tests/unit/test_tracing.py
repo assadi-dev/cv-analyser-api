@@ -17,7 +17,9 @@ from pydantic import ValidationError
 from app.agents.graph import analyse_graph
 from app.core import tracing
 from app.core.config import Settings
+from app.services.analyse_service import AnalyseService
 from app.services.provider_service import ProviderService
+from app.services.reasoning_service import ReasoningService
 from tests.tracing_support import Sent, close_tracing, open_tracing, use_keys
 
 KEY = "sk-SECRET-AI-KEY"
@@ -49,6 +51,8 @@ def answering(monkeypatch, *replies) -> None:
             reply = queue.pop(0)
             if isinstance(reply, Exception):
                 raise reply
+            if isinstance(reply, AIMessage):
+                return reply
             return AIMessage(content=reply, usage_metadata=USAGE)
 
     monkeypatch.setattr(ProviderService, "get_llm", lambda **kwargs: Model())
@@ -152,15 +156,58 @@ async def test_a_service_that_fails_is_named_by_a_code_and_never_by_its_words(se
         assert private not in sent.everything()
 
 
-async def test_development_can_send_the_texts_but_never_the_key(monkeypatch):
+def shown(span, side: str):
+    return json.loads(span.attributes[f"langfuse.observation.{side}"])
+
+
+async def test_development_shows_what_each_step_reads_and_gives_but_never_the_key(monkeypatch):
     sent = open_tracing(monkeypatch, capture=True)
     answering(monkeypatch, SCORES, ADVICE)
 
     await analyse()
 
-    assert "CVSENTINEL" in sent.everything()
-    assert "ANSWERSENTINEL" in sent.everything()
+    [ats] = sent.named("compute-ats-score")
+    [score] = sent.named("score-cv")
+    [advice] = sent.named("recommend-improvements")
+    assert shown(ats, "input") == {"cv_text": CV, "job_text": OFFER}
+    assert "fastapi" in shown(ats, "output")["keywords_missing"]
+    assert shown(score, "output")["score_competences"] == 70
+    assert shown(advice, "output")["recommandations"][0]["title"] == "ANSWERSENTINEL"
+    [call] = sent.named("generate-scores", "generation")
+    assert [m["role"] for m in shown(call, "input")] == ["system", "user"]
+    assert shown(call, "output") == {"role": "assistant", "content": SCORES}
     assert KEY not in sent.everything()
+
+
+async def test_development_shows_the_thinking_apart_from_the_answer(monkeypatch):
+    sent = open_tracing(monkeypatch, capture=True)
+    thinking = {"reasoning_content": "THOUGHT"}
+    answering(monkeypatch, AIMessage(content=SCORES, additional_kwargs=thinking), ADVICE)
+
+    await analyse()
+
+    [call] = sent.named("generate-scores", "generation")
+    assert shown(call, "output")["content"] == [
+        {"type": "thinking", "thinking": "THOUGHT"},
+        {"type": "text", "text": SCORES},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("capture", "provider", "asked"),
+    [(True, "ollama", True), (False, "ollama", False), (True, "anthropic", False)],
+)
+async def test_an_analysis_asks_for_the_thinking_only_where_it_costs_nothing(
+    monkeypatch, capture, provider, asked
+):
+    async def can_think(self, provider, model, base_url=""):
+        return True
+
+    monkeypatch.setattr(ReasoningService, "supports_reasoning", can_think)
+    open_tracing(monkeypatch, capture=capture)
+    preference = SimpleNamespace(ai_provider=provider, ai_model="m", ai_base_url=None)
+
+    assert await AnalyseService._shows_thinking(preference) is asked
 
 
 async def test_without_the_keys_nothing_is_made_and_the_analysis_runs(monkeypatch):

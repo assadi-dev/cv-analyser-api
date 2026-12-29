@@ -29,6 +29,9 @@ class AnalyseState(TypedDict):
     trace: NotRequired[Any]
     """Where the calls of this analysis are followed (app.core.tracing.Span)."""
 
+    reasoning: NotRequired[bool]
+    """Ask the model for its thinking (see AnalyseService._shows_thinking)."""
+
     analyse_id: str | None
     """
     Id of the Analyse row this run writes to. Used to retrieve the analyse in

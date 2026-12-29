@@ -546,6 +546,7 @@ class ChatCompactionService:
 
         trace = start_trace(
             "summarize-conversation",
+            input=messages[-1].text,
             conversation_id=conversation_id,
             provider=target.provider,
             model=target.model,
@@ -569,11 +570,11 @@ class ChatCompactionService:
                     raise
                 try:
                     summary = ConversationSummary.model_validate(parser.parse(response.text))
-                    call.end(usage=usage_of(response), answer=response.text)
-                    trace.end(OK)
+                    call.end(usage=usage_of(response), answer=response)
+                    trace.end(OK, answer=summary.model_dump())
                     return summary
                 except (OutputParserException, ValidationError) as exc:
-                    call.end(UNUSABLE_ANSWER, usage=usage_of(response), answer=response.text)
+                    call.end(UNUSABLE_ANSWER, usage=usage_of(response), answer=response)
                     logger.warning(
                         "Summarizer answer is not usable (attempt %d/%d)",
                         attempt,

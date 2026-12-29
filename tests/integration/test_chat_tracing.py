@@ -10,7 +10,7 @@ from langchain_core.messages.ai import UsageMetadata
 
 from app.models.chat_message import ChatMessage
 from app.services.chat_compaction_service import ChatCompactionService, LLMTarget
-from tests.integration.test_chat_reasoning import QUESTION, ScriptedGraph, answer
+from tests.integration.test_chat_reasoning import QUESTION, ScriptedGraph, answer, thinking
 from tests.integration.test_chat_reasoning import thread as chat_thread  # noqa: F401  (a fixture)
 from tests.tracing_support import close_tracing, open_tracing
 
@@ -77,6 +77,7 @@ async def test_an_answer_the_user_cuts_short_is_followed_too(sent, chat_thread, 
     for span in spans:
         assert span.attributes["langfuse.observation.status_message"] == "interrupted"
         assert span.attributes["session.id"] == str(chat_thread.conversation.id)
+    assert "Ajou" not in sent.everything()
 
 
 async def test_in_development_the_trace_shows_the_question_and_the_answer(
@@ -87,12 +88,22 @@ async def test_in_development_the_trace_shows_the_question_and_the_answer(
     sent = open_tracing(monkeypatch, capture=True)
     try:
         chat_thread.with_graph(
-            monkeypatch, ScriptedGraph([answer("Une réponse")], usage=USAGE), can_think=False
+            monkeypatch,
+            ScriptedGraph([thinking("Je compare."), answer("Une réponse")], usage=USAGE),
+            can_think=True,
         )
         await chat_thread.frames()
 
         [root] = sent.named("answer-question")
         assert root.attributes["langfuse.observation.input"] == QUESTION
         assert root.attributes["langfuse.observation.output"] == "Une réponse"
+        [call] = sent.named("generate-answer", "generation")
+        system, question = json.loads(call.attributes["langfuse.observation.input"])
+        assert "Dev backend Python" in system["content"]
+        assert question == {"role": "user", "content": QUESTION}
+        assert json.loads(call.attributes["langfuse.observation.output"])["content"] == [
+            {"type": "thinking", "thinking": "Je compare."},
+            {"type": "text", "text": "Une réponse"},
+        ]
     finally:
         close_tracing()
