@@ -52,7 +52,22 @@ uv run uvicorn app.main:app --reload --port 8000
 
 Every setting is described in `.env.example`.
 
-The API serves no page of its own: the web app is `cv-analyser-app`. Clone it next to this folder and follow its README. `npm run dev:all`, run from it, then applies the migrations of both sides and starts both servers. The API logs a `CRITICAL` line at startup when its database is behind the code.
+The API serves no page of its own: the web app is [`cv-analyser-app`](https://github.com/assadi-dev/cv-analyser-app). Clone it next to this folder and follow its README. `npm run dev:all`, run from it, then applies the migrations of both sides and starts both servers. The API logs a `CRITICAL` line at startup when its database is behind the code.
+
+## Routes
+
+All under `/api/v1`. `/docs` gives the detail, in development.
+
+| Group | What it holds |
+|---|---|
+| `/auth` | Sign-up, sign-in, tokens, confirmation and reset by e-mail |
+| `/account` | Profile, change of address, account removal |
+| `/preferences`, `/models` | AI service and key, the models a service offers |
+| `/cvs` | Saved CVs |
+| `/analyses`, `/chat` | Analysis of a CV against an offer, then the conversation about it |
+| `/candidatures`, `/kanban` | Applications, as a list and as a board |
+| `/job-boards` | Job boards of each user |
+| `/goal`, `/stats` | Weekly goal and statistics |
 
 ## Authentication
 
@@ -75,6 +90,10 @@ The API owns the accounts and the sessions. Every client works the same way:
 - A refresh token lasts 30 days and works **once**. Sending a used one closes the session, so a client must never renew twice at the same time.
 - After 5 failed sign-ins on one account in 15 minutes, the API answers 429 and says how long to wait in `retry_after`. The count is kept in memory: it needs a shared store before running several processes.
 - The web app signs its visitors in from its own server. Give both the same `WEB_SERVER_KEY`, so that the API counts the attempts of each visitor (`X-Visitor-Address`) and not those of the whole site. The address is ignored without the right key.
+
+### Changing the address
+
+`POST /api/v1/account/email` takes the password and applies the new address at once. It signs the other devices out, tells the old address, and sends the new one a link to confirm it. It is refused for an account created with Google.
 
 ### Confirming the address
 
@@ -127,7 +146,7 @@ A new account has no AI service: it stays empty until the user chooses one, in d
 
 Without the two Langfuse keys, nothing is sent and nothing changes. With them, [Langfuse](https://langfuse.com) receives, for each analysis, chat answer and conversation summary: the service, the model, the step, the duration, the tokens when the service reports them, and how it ended (`ok`, `unusable_answer`, `interrupted`, or why the service failed). Never the CV, the offer, the questions, the answers, the AI keys, nor who the user is.
 
-- **To set it up**: create a project of its own in the European region of Langfuse Cloud (the API deletes old traces from it), create a key with the **Full access** permissions, the only ones that may delete traces, and give the API `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. Update the privacy page of the web app first: it has to name Langfuse.
+- **To set it up**: create a project of its own in the European region of Langfuse Cloud (the API deletes old traces from it), create a key with the **Full access** permissions, the only ones that may delete traces, and give the API `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. The privacy page of the web app names Langfuse and says what it receives: change both together.
 - **To find an analysis**: its trace is named `analyze-cv` and carries its id in the `id` metadata. A chat answer is `answer-question`, a summary `summarize-conversation`; those of a conversation share its id as session. Cached input and thinking tokens are counted apart (`cache_read_input_tokens`, `output_reasoning_tokens`).
 - **Development and production** are told apart by the Langfuse environment, which is `ENVIRONMENT`.
 - **Retention**: the API deletes once a day the traces older than 28 days. The free plan only lists the last 30: a trace the API missed for two days running has to be deleted by hand.
@@ -151,7 +170,7 @@ docker build -f docker/Dockerfile -t cv-analyser-api .
 
 The container applies the migrations, then listens on port 8000. It runs one process: the limits on sign-in attempts are kept in memory.
 
-In Dokploy: build type **Dockerfile**, path `docker/Dockerfile`, context `.`.
+In Dokploy: branch `main`, build type **Dockerfile**, path `docker/Dockerfile`, context `.`.
 
 | Variable | Value |
 |---|---|
@@ -162,6 +181,7 @@ In Dokploy: build type **Dockerfile**, path `docker/Dockerfile`, context `.`.
 | `ALLOWED_ORIGINS` | A JSON list, for example `["https://app.example.com"]` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SECURITY`, `MAIL_FROM` | The mail server. Without it, no e-mail leaves |
 | `GOOGLE_CLIENT_ID` | Same value as in the web app |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional, to follow the AI calls. A key with **Full access** |
 | `FORWARDED_ALLOW_IPS` | The subnet of the reverse proxy, so that the address of the visitor is read from it: `docker network inspect dokploy-network` gives it |
 
 - **Mount a volume on `/app/uploads`.** The CVs are there, and are lost at each deployment without it. The container runs as user 10001: files copied into the volume by hand must belong to it (`chown -R 10001:10001`).
@@ -196,17 +216,21 @@ cv-analyser-api/
 │   ├── agents/        # LangGraph pipeline (state, nodes, graph)
 │   ├── api/           # FastAPI routers
 │   │   └── v1/        # API Version 1 endpoints (auth, analyses, CVs, candidatures, etc.)
-│   ├── core/          # Config, DB, security, logging, exceptions
+│   ├── core/          # Config, DB, security, logging, tracing, exceptions
 │   ├── factory/       # Service & Agent factories
+│   ├── middleware/    # Request middleware
 │   ├── models/        # SQLAlchemy ORM models
 │   ├── repositories/  # Data access layer (async repositories)
 │   ├── schemas/       # Pydantic request/response schemas
 │   ├── services/      # Business logic (analysis, parsing, etc.)
+│   ├── templates/     # E-mails
 │   └── main.py        # Application entry point
+├── docker/            # Dockerfile
 ├── migrations/        # Alembic database migrations
+├── scripts/           # Release, e-mail and stream trials
 ├── tests/             # Pytest suite (unit & integration)
 ├── logs/              # Application log files
-├── uploads/           # Temporary folder for uploaded files
+├── uploads/           # The CVs of the users (UPLOAD_DIR)
 ├── pyproject.toml     # Project dependencies & configuration
 └── alembic.ini       # Alembic configuration
 ```
