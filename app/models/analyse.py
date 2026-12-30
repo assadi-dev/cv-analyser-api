@@ -1,6 +1,7 @@
 """Analyse ORM model — stores AI analysis results."""
 
 import uuid
+from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ForeignKey, Integer, String, Text
@@ -13,6 +14,14 @@ if TYPE_CHECKING:
     from app.models.chat_conversation import ChatConversation
     from app.models.cv import CV
     from app.models.user import User
+
+
+class AnalyseStatus(StrEnum):
+    """An analysis is inserted before it runs: only a completed one has a result."""
+
+    RUNNING = "running"
+    COMPLETED = "completed"
+    CANCELED = "canceled"
 
 
 class Analyse(BaseModel):
@@ -40,6 +49,12 @@ class Analyse(BaseModel):
         UUID(as_uuid=True),
         ForeignKey("cvs.id", ondelete="SET NULL"),
         nullable=True,
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False,
+        default=AnalyseStatus.RUNNING, server_default=AnalyseStatus.RUNNING,
+        comment="running | completed | canceled",
     )
 
     # -------------------------------------------------------------------------

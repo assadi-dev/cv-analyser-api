@@ -16,10 +16,11 @@ from fastapi.middleware.gzip import GZipMiddleware
 
 from app.core import tracing
 from app.core.config import settings
-from app.core.database import connect_db, disconnect_db
+from app.core.database import AsyncSessionFactory, connect_db, disconnect_db
 from app.core.dependencies import require_confirmed_email
 from app.core.handlers import register_exception_handlers
 from app.core.logging import get_logger
+from app.repositories.analyse_repo import AnalyseRepository
 
 logger = get_logger(__name__)
 
@@ -39,6 +40,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     Path(settings.log_dir).mkdir(parents=True, exist_ok=True)
     await connect_db()
+    await cancel_leftover_analyses()
     tracing.start()
     purge = asyncio.create_task(tracing.purge_daily())
 
@@ -49,6 +51,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     purge.cancel()
     await tracing.stop()
     await disconnect_db()
+
+
+async def cancel_leftover_analyses() -> None:
+    """A server that stopped left its analyses "running". A failure here must not stop the API."""
+    try:
+        async with AsyncSessionFactory() as session:
+            await AnalyseRepository(session).cancel_leftovers()
+            await session.commit()
+    except Exception as exc:
+        logger.warning("Could not cancel the analyses left running", exc_info=exc)
 
 
 # ---------------------------------------------------------------------------

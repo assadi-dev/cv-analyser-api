@@ -60,6 +60,13 @@ class ChatMessage(BaseModel):
         server_default="false",
         comment="True when the client disconnected before the answer was complete",
     )
+    is_cancelled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+        comment="True when the user stopped the answer: on the cut answer, or on the question",
+    )
     reasoning: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,

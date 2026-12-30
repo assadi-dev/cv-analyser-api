@@ -69,6 +69,7 @@ async def analysis_for(db_session, user, *, chat: bool = False) -> Analyse:
         cv_text="CV",
         score_global=70,
         score_ats=32,
+        status="completed",
         keywords_missing=["agents"],
         recommandations=RECOMMENDATIONS,
         conversation_id=conversation_id,

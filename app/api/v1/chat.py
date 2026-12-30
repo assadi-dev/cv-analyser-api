@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import PaginationParams, get_current_user_id
-from app.core.exceptions import NotFoundError
+from app.core.exceptions import ConflictError, NotFoundError
 from app.core.logging import get_logger
 from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.schemas.chat import (
@@ -20,9 +20,11 @@ from app.schemas.chat import (
     ChatConversationDetail,
     ChatConversationUpdate,
     ChatMessageResponse,
+    ChatStopResponse,
     ChatStreamRequest,
 )
 from app.schemas.common import DeleteResponse, PaginatedResponse
+from app.services import run_registry
 from app.services.chat_agent_services import ChatAgentService
 from app.services.chat_context_service import ChatContextService
 from app.services.provider_service import provider_error_code
@@ -38,7 +40,8 @@ router = APIRouter(prefix="/chat", tags=["Chat"])
     summary="Send a message to the AI assistant and stream the answer (SSE)",
     description=(
         "Runs the chat agent and streams the answer token by token using "
-        "Server-Sent Events (SSE). Events: start → reasoning* → token* → complete (or error). "
+        "Server-Sent Events (SSE). Events: start → reasoning* → token* → complete "
+        "(or error, or cancelled once the user stops it). "
         "`reasoning` frames only come from a model that thinks; they carry a fragment of "
         "its thinking in `data.chunk` and the thinking so far in `data.reasoning`. "
         "Every event carries the conversation_id; pass it back to resume the thread."
@@ -55,6 +58,12 @@ async def chat_stream(
     Each frame is a JSON-encoded line: data: {...}\\n\\n
     """
     service = ChatAgentService(db)
+    message_id = body.message_id
+    if message_id is not None and (
+        run_registry.is_running(user_id, message_id)
+        or await ChatConversationRepository(db).get_message(message_id) is not None
+    ):
+        raise ConflictError(detail="A message already has this id.")
 
     # Resolved BEFORE the StreamingResponse: an unknown or foreign
     # conversation_id must be a real HTTP 404, not an SSE error frame sent
@@ -62,34 +71,55 @@ async def chat_stream(
     # for the response header.
     conversation, user_seq = await service.open_conversation(uuid.UUID(user_id), body)
 
-    async def event_generator():
+    conversation_id = conversation.id
+
+    async def produce(queue: asyncio.Queue) -> None:
         try:
-            async for event in service.stream_chat(conversation, body.question, user_seq):
+            events = service.stream_chat(conversation, body.question, user_seq, message_id)
+            async for event in events:
                 # ensure_ascii=False : sinon json.dumps échappe les accents
                 # en séquences \\uXXXX dans les frames SSE.
-                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
-        except asyncio.CancelledError:
-            logger.info(
-                "Client déconnecté",
-                extra={"user_id": user_id, "conversation_id": str(conversation.id)},
-            )
-            raise
+                await queue.put(f"data: {json.dumps(event, ensure_ascii=False)}\n\n")
         except Exception as exc:
             logger.error(
                 "SSE chat stream error",
                 exc_info=exc,
-                extra={"user_id": user_id, "conversation_id": str(conversation.id)},
+                extra={"user_id": user_id, "conversation_id": str(conversation_id)},
             )
             error_event = {
                 "type": "error",
-                "conversation_id": str(conversation.id),
+                "conversation_id": str(conversation_id),
                 "message": None,
                 "error": "Chat failed. Please try again.",
                 # Same codes as the provider test: a refused key is the user's to fix.
                 "error_code": provider_error_code(exc),
                 "complete": False,
             }
-            yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"
+            await queue.put(f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n")
+
+    async def mark_cancelled() -> None:
+        # The work was cut anywhere, a query maybe: the session starts over.
+        await db.rollback()
+        await ChatConversationRepository(db).mark_cancelled(conversation_id, user_seq)
+        await db.commit()
+
+    async def event_generator():
+        try:
+            async for frame in run_registry.follow(
+                user_id,
+                message_id,
+                produce,
+                on_stopped=mark_cancelled,
+                # Stopped before "start": the client learns the thread here.
+                cancelled_event={"conversation_id": str(conversation_id)},
+            ):
+                yield frame
+        except asyncio.CancelledError:
+            logger.info(
+                "Client déconnecté",
+                extra={"user_id": user_id, "conversation_id": str(conversation_id)},
+            )
+            raise
 
     return StreamingResponse(
         event_generator(),
@@ -101,6 +131,30 @@ async def chat_stream(
             "X-Conversation-Id": str(conversation.id),
         },
     )
+
+
+@router.post(
+    "/messages/{message_id}/stop",
+    response_model=ChatStopResponse,
+    summary="Stop an answer in progress",
+)
+async def stop_answer(
+    message_id: uuid.UUID,
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> ChatStopResponse:
+    """
+    Stops the answer this user asked for with this `message_id`, wherever it is.
+    The call to the AI service is dropped, what was received is kept, and the
+    stream ends with a "cancelled" event.
+
+    `cancelled` is False when it is too late: the whole answer is there.
+    A stop that comes before its answer is remembered for a short while.
+    """
+    is_over = await ChatConversationRepository(db).is_answered(uuid.UUID(user_id), message_id)
+    if is_over or not run_registry.stop(user_id, message_id):
+        return ChatStopResponse(cancelled=False)
+    return ChatStopResponse(cancelled=True, message=run_registry.CANCELLED_MESSAGE)
 
 
 @router.get(

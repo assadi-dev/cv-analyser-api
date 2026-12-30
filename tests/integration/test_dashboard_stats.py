@@ -85,7 +85,7 @@ class TestScoresAndSetup:
         assert not (await service.get_setup(test_user.id)).has_analysis
 
     async def test_the_copy_made_for_a_candidature_counts_once(self, db_session, test_user):
-        analyse = Analyse(user_id=test_user.id, job_description="Offre", score_global=78, score_ats=70)
+        analyse = Analyse(user_id=test_user.id, job_description="Offre", score_global=78, score_ats=70, status="completed")
         db_session.add(analyse)
         await db_session.flush()
         await add(db_session, test_user, analyse_id=analyse.id)

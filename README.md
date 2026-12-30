@@ -144,7 +144,7 @@ A new account has no AI service: it stays empty until the user chooses one, in d
 
 ## Following the AI calls
 
-Without the two Langfuse keys, nothing is sent and nothing changes. With them, [Langfuse](https://langfuse.com) receives, for each analysis, chat answer and conversation summary: the service, the model, the step, the duration, the tokens when the service reports them, and how it ended (`ok`, `unusable_answer`, `interrupted`, or why the service failed). Never the CV, the offer, the questions, the answers, the AI keys, nor who the user is.
+Without the two Langfuse keys, nothing is sent and nothing changes. With them, [Langfuse](https://langfuse.com) receives, for each analysis, chat answer and conversation summary: the service, the model, the step, the duration, the tokens when the service reports them, and how it ended (`ok`, `unusable_answer`, `canceled` when the user stopped it, `interrupted` when the connection was lost, or why the service failed). Never the CV, the offer, the questions, the answers, the AI keys, nor who the user is.
 
 - **To set it up**: create a project of its own in the European region of Langfuse Cloud (the API deletes old traces from it), create a key with the **Full access** permissions, the only ones that may delete traces, and give the API `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY`. The privacy page of the web app names Langfuse and says what it receives: change both together.
 - **To find an analysis**: its trace is named `analyze-cv` and carries its id in the `id` metadata. A chat answer is `answer-question`, a summary `summarize-conversation`; those of a conversation share its id as session. Cached input and thinking tokens are counted apart (`cache_read_input_tokens`, `output_reasoning_tokens`).

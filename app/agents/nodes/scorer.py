@@ -7,6 +7,7 @@ Uses the configured AI provider to semantically evaluate:
 - Computes a weighted global score
 """
 
+import asyncio
 import re
 
 from langchain_core.exceptions import OutputParserException
@@ -16,6 +17,7 @@ from langchain_core.output_parsers import JsonOutputParser
 from app.agents.state import LLM_ATTEMPTS, UNUSABLE_ANSWER, AnalyseState
 from app.core.logging import get_logger
 from app.core.tracing import NO_TRACE, OK, usage_of
+from app.services import run_registry
 from app.services.provider_service import ProviderService, provider_error_code
 
 logger = get_logger(__name__)
@@ -169,6 +171,10 @@ async def compute_score_node(state: AnalyseState) -> dict:
                 reasoning=state.get("reasoning", False),
             )
             answer = await llm.ainvoke(messages)
+        except asyncio.CancelledError:
+            # Otherwise never closed, and so never sent.
+            call.end(run_registry.interruption())
+            raise
         except Exception as exc:
             cause = provider_error_code(exc)
             logger.warning(

@@ -71,6 +71,9 @@ class AnalyseRequest(AppBaseModel):
         default=None,
         description="The stored CV the text came from",
     )
+    analyse_id: uuid.UUID | None = Field(
+        default=None, description="Id the client chose for the analysis"
+    )
     job_description: str = Field(
         ...,
         description="Raw job offer text",
@@ -89,6 +92,9 @@ class AnalyseRequestTemporary(AppBaseModel):
     job_description: str = Field(
         ...,
         description="Raw job offer text",
+    )
+    analyse_id: uuid.UUID | None = Field(
+        default=None, description="Id the client chose for the analysis"
     )
 
 
@@ -109,11 +115,19 @@ class RecommandationItem(AppBaseModel):
     impact: Literal["high", "medium", "low"] = "medium"
 
 
+class AnalyseStopResponse(AppBaseModel):
+    """Outcome of a request to stop an analysis."""
+
+    cancelled: bool
+    message: str | None = None
+
+
 class AnalyseResponse(IDSchema, TimestampSchema):
     """Full analysis result."""
 
     user_id: uuid.UUID
     cv_id: uuid.UUID | None
+    status: str
     job_description: str
     score_global: int
     score_ats: int

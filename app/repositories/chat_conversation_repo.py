@@ -96,6 +96,7 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
                     role=message.role,
                     content=message.content,
                     is_partial=message.is_partial,
+                    is_cancelled=message.is_cancelled,
                     reasoning=message.reasoning,
                     output_tokens=message.output_tokens,
                     reasoning_tokens=message.reasoning_tokens,
@@ -229,7 +230,39 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
         if partial is not None:
             await self.db.delete(partial)
             await self.touch(conversation, message_delta=-1)
+        # Asked for again: it is no longer the one that was stopped.
+        last[-1].is_cancelled = False
         return last[-1]
+
+    async def mark_cancelled(self, conversation_id: uuid.UUID, question_seq: int) -> None:
+        """
+        Marks what the user stopped: the answer as far as it was kept, or the
+        question when nothing of it was. Does not commit.
+        """
+        result = await self.db.execute(
+            select(ChatMessage)
+            .where(ChatMessage.conversation_id == conversation_id, ChatMessage.seq >= question_seq)
+            .order_by(ChatMessage.seq.desc())
+            .limit(1)
+        )
+        if message := result.scalar_one_or_none():
+            message.is_cancelled = True
+
+    async def get_message(self, message_id: uuid.UUID) -> ChatMessage | None:
+        return await self.db.get(ChatMessage, message_id)
+
+    async def is_answered(self, user_id: uuid.UUID, message_id: uuid.UUID) -> bool:
+        """Whether this answer of the user is already kept whole."""
+        result = await self.db.execute(
+            select(ChatMessage.id)
+            .join(ChatConversation, ChatConversation.id == ChatMessage.conversation_id)
+            .where(
+                ChatMessage.id == message_id,
+                ChatMessage.is_partial.is_(False),
+                ChatConversation.user_id == user_id,
+            )
+        )
+        return result.scalar_one_or_none() is not None
 
     async def list_messages(
         self,

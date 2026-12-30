@@ -19,13 +19,14 @@ from app.core.config import settings
 from app.core.database import AsyncSessionFactory
 from app.core.exceptions import AIServiceNotConfiguredError, NotFoundError
 from app.core.logging import get_logger
-from app.core.tracing import INTERRUPTED, start_trace, usage_details
+from app.core.tracing import start_trace, usage_details
 from app.models.chat_conversation import ChatConversation
 from app.models.chat_message import ChatMessage
 from app.repositories.analyse_repo import AnalyseRepository
 from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.repositories.preference_repo import PreferenceRepository
 from app.schemas.chat import ChatStreamRequest
+from app.services import run_registry
 from app.services.chat_compaction_service import (
     ChatCompactionService,
     LLMTarget,
@@ -370,6 +371,7 @@ class ChatAgentService:
         conversation: ChatConversation,
         question: str,
         user_seq: int,
+        message_id: uuid.UUID | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """
         Exécute le graphe de chat et émet les événements SSE au fil de l'eau.
@@ -459,7 +461,7 @@ class ChatAgentService:
         # Allocated up front so every frame — including "start" — can carry the
         # id of the row the answer will be stored under. Reused as the primary
         # key when the message is finally inserted.
-        assistant_message_id = uuid.uuid4()
+        assistant_message_id = message_id or uuid.uuid4()
         accumulated = ""
         thought = ""
         # Counts what the model reads and writes. Passed through the graph's
@@ -531,17 +533,16 @@ class ChatAgentService:
                 )
 
         except asyncio.CancelledError:
-            # T3 — the client hung up. Best effort: keep what was already shown
-            # on screen, flagged as partial. Dropping it would also leave an
+            # T3 — the user stopped, or the client hung up. Best effort: keep what
+            # was received, flagged as partial. Dropping it would also leave an
             # orphan question, breaking the user/assistant alternation that
             # _format_history assumes.
             #
             # `except CancelledError` and not `finally`: finally also runs on
             # GeneratorExit, where awaiting is illegal.
             #
-            # The shield is mandatory: Starlette runs this inside an anyio task
-            # group, whose cancel scope re-delivers the cancellation on every
-            # subsequent await — the write would never complete otherwise.
+            # The shield keeps the write whole under an anyio task group, whose
+            # cancel scope re-delivers the cancellation on every subsequent await.
             with anyio.CancelScope(shield=True):
                 await self._persist_reply(
                     conversation.id,
@@ -561,6 +562,8 @@ class ChatAgentService:
             trace.end(cause)
             raise
         else:
+            # The whole answer is there: too late to stop.
+            run_registry.seal_current()
             tokens = None
             if usage.reported:
                 tokens = usage_details(
@@ -573,9 +576,10 @@ class ChatAgentService:
             call.end(usage=tokens, answer=accumulated, reasoning=thought)
             trace.end(answer=accumulated)
         finally:
-            # Only if nothing closed them: the client hung up.
-            call.end(INTERRUPTED, answer=accumulated, reasoning=thought)
-            trace.end(INTERRUPTED, answer=accumulated)
+            # Only if nothing closed them: stopped, or the client hung up.
+            outcome = run_registry.interruption()
+            call.end(outcome, answer=accumulated, reasoning=thought)
+            trace.end(outcome, answer=accumulated)
 
         # No `except Exception: await self.db.rollback()` here, deliberately.
         # An LLM failure unwinds LangGraph's own anyio task group, and touching
