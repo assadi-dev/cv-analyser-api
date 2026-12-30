@@ -1,0 +1,10 @@
+# Only what the image needs: nothing secret, nothing personal.
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!app
+!migrations
+!scripts
+**/__pycache__
+**/.env*

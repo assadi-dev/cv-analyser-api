@@ -27,7 +27,7 @@ async def list_provider_models(
     provider: AIProvider,
     base_url: str | None = Query(
         default=None,
-        description="Ollama server URL to query. Ignored by every other provider.",
+        description="Address of the Ollama server or custom service. Ignored by the others.",
     ),
     x_provider_api_key: str | None = Header(
         default=None,

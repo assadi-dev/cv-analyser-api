@@ -5,7 +5,13 @@ AnalyseState is the shared mutable state that flows through all agent nodes.
 Each node reads from it, performs work, and returns updates to merge back.
 """
 
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
+
+# Why an analysis stops when the service answers, but never with something usable.
+UNUSABLE_ANSWER = "unusable_answer"
+
+# One more try: a model that broke its answer once often gets it right next time.
+LLM_ATTEMPTS = 2
 
 
 class AnalyseState(TypedDict):
@@ -19,6 +25,12 @@ class AnalyseState(TypedDict):
     # -------------------------------------------------------------------------
     # Input (set before graph execution)
     # -------------------------------------------------------------------------
+
+    trace: NotRequired[Any]
+    """Where the calls of this analysis are followed (app.core.tracing.Span)."""
+
+    reasoning: NotRequired[bool]
+    """Ask the model for its thinking (see AnalyseService._shows_thinking)."""
 
     analyse_id: str | None
     """
@@ -42,6 +54,7 @@ class AnalyseState(TypedDict):
     """AI model name (e.g. 'gpt-4o', 'claude-3-5-sonnet')."""
 
     api_key: str
+    base_url: str
     """Decrypted API key for the provider."""
 
     language: str
@@ -97,4 +110,11 @@ class AnalyseState(TypedDict):
     # Error tracking
     # -------------------------------------------------------------------------
     error: str | None
-    """Non-None if a node encountered a recoverable error."""
+    """
+    Why the analysis stopped: the AI service could not be used (an
+    AIProviderTestError), or gave no readable score or advice (UNUSABLE_ANSWER).
+    None as long as neither happened. What the model did not write is not a result.
+    """
+
+    failed_step: str | None
+    """Step of the pipeline the service failed at, as named in stream_events."""

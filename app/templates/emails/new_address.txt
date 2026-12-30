@@ -1,0 +1,6 @@
+{% extends "_layout.txt" %}
+{% block body %}Cette adresse est désormais celle de votre compte {{ product }} : c'est avec elle que vous vous connectez. Confirmez qu'elle est bien la vôtre :
+{{ url }}
+
+Ce lien est valable 24 heures et ne sert qu'une fois. Passé ce délai, vous pourrez en demander un nouveau.{% endblock %}
+{% block reason %}Vous recevez cet e-mail car un compte utilise désormais cette adresse. Si ce n'est pas vous, ignorez-le.{% endblock %}

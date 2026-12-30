@@ -16,6 +16,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.migrations import database_warning
 
 logger = get_logger(__name__)
 
@@ -96,6 +97,15 @@ async def connect_db() -> None:
     except Exception as exc:
         logger.critical("Failed to connect to database", exc_info=exc)
         raise
+
+    # Says it and goes on: a failure of the check itself must not stop the API.
+    try:
+        async with engine.connect() as conn:
+            warning = await database_warning(conn)
+        if warning:
+            logger.critical(warning)
+    except Exception as exc:
+        logger.warning("Could not check the database version", exc_info=exc)
 
 
 async def disconnect_db() -> None:

@@ -1,0 +1,11 @@
+{% extends "_layout.txt" %}
+{% block body %}L'adresse e-mail de votre compte {{ product }} a été modifiée le {{ changed_at }} (heure de Paris).
+
+Votre nouvel identifiant de connexion est {{ new_email }}. Cette adresse-ci ne permet plus de vous connecter. Votre mot de passe ne change pas.
+
+C'était vous ? Vous n'avez rien à faire.
+
+Ce n'était pas vous ? Répondez tout de suite à cet e-mail : quelqu'un connaît votre mot de passe.
+
+{{ url }}{% endblock %}
+{% block reason %}Vous recevez cet e-mail de sécurité à chaque changement d'adresse de connexion.{% endblock %}

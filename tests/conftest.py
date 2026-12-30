@@ -32,9 +32,17 @@ def _test_database_url() -> str:
 
 TEST_DATABASE_URL = _test_database_url()
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+# Forced too: a test never writes to a real person, whatever .env says.
+os.environ["SMTP_HOST"] = ""
+os.environ["SMTP_USERNAME"] = ""
+os.environ["SMTP_PORT"] = "587"
+os.environ["SMTP_SECURITY"] = "starttls"
+os.environ["WEB_APP_URL"] = "http://localhost:3000"
+# Nor to Langfuse: the tests that read the traces set their own keys.
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""
+os.environ["LANGFUSE_SECRET_KEY"] = ""
+os.environ["LANGFUSE_CAPTURE_CONTENT"] = "false"
 os.environ.setdefault("SECRET_KEY", "test-secret-key-minimum-32-characters-long-for-testing")
-os.environ.setdefault("BETTER_AUTH_SECRET", "test-better-auth-secret-32-chars-ok")
-os.environ.setdefault("BETTER_AUTH_URL", "http://localhost:3000")
 os.environ.setdefault("ENVIRONMENT", "development")
 
 

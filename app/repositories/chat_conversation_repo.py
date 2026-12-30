@@ -211,6 +211,26 @@ class ChatConversationRepository(BaseRepository[ChatConversation]):
         await self.db.refresh(message)
         return message
 
+    async def reopen_question(
+        self, conversation: ChatConversation, question: str
+    ) -> ChatMessage | None:
+        """
+        The question the thread ends on, when it is this one and its answer was lost.
+
+        Asking it again must not store it twice: the transcript, and the prompt
+        built from it, would repeat it. An answer cut short by a lost connection
+        is dropped, the whole one takes its place. Does not commit.
+        """
+        last = await self.recent_messages(conversation.id, limit=2)
+        partial = last.pop() if last and last[-1].role == "assistant" and last[-1].is_partial else None
+        if not last or last[-1].role != "user" or last[-1].content != question:
+            return None
+
+        if partial is not None:
+            await self.db.delete(partial)
+            await self.touch(conversation, message_delta=-1)
+        return last[-1]
+
     async def list_messages(
         self,
         conversation_id: uuid.UUID,

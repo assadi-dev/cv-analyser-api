@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from app.models.analyse import Analyse
     from app.models.contact import Contact
     from app.models.cv import CV
+    from app.models.job_board import JobBoard
     from app.models.kanban import Kanban
     from app.models.user import User
 
@@ -57,25 +58,28 @@ class Candidature(BaseModel):
     company_region: Mapped[str | None] = mapped_column(String(100), nullable=True)
     company_country: Mapped[str | None] = mapped_column(String(100), nullable=True)
     job_title: Mapped[str] = mapped_column(String(255), nullable=False)
-    contract_type: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="CDI",
+    contract_type: Mapped[str | None] = mapped_column(
+        String(50), nullable=True,
         comment="CDI | CDD | Freelance | Stage | Alternance"
     )
-    work_mode: Mapped[str] = mapped_column(
-        String(50), nullable=False, default="hybrid",
+    work_mode: Mapped[str | None] = mapped_column(
+        String(50), nullable=True,
         comment="remote | hybrid | on-site"
     )
 
     # -------------------------------------------------------------------------
     # Source
     # -------------------------------------------------------------------------
-    source_platform: Mapped[str | None] = mapped_column(
-        String(100), nullable=True,
-        comment="e.g. LinkedIn, Indeed, WTTJ"
+    job_board_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("job_boards.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="Where the offer was found, when known",
     )
     source_name: Mapped[str | None] = mapped_column(
         String(255), nullable=True,
-        comment="Job offer display name on the platform"
+        comment="Job offer display name on the job board"
     )
     source_url: Mapped[str | None] = mapped_column(
         Text, nullable=True,
@@ -111,6 +115,15 @@ class Candidature(BaseModel):
     cv: Mapped["CV | None"] = relationship("CV", back_populates="candidatures")
     contacts: Mapped[list["Contact"]] = relationship(
         "Contact", back_populates="candidature", cascade="all, delete-orphan"
+    )
+    # Loaded with every read. The user is part of the join: a candidature can
+    # only ever show a board of its own owner. `job_board_id` is what is written.
+    job_board: Mapped["JobBoard | None"] = relationship(
+        "JobBoard",
+        primaryjoin="and_(Candidature.job_board_id == JobBoard.id, Candidature.user_id == JobBoard.user_id)",
+        foreign_keys=[job_board_id],
+        viewonly=True,
+        lazy="selectin",
     )
     # Single analysis, not a collection: the link is now carried here, so a
     # candidature points at one analysis rather than owning a history of them.

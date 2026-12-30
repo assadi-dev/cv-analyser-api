@@ -4,9 +4,12 @@ Application configuration module.
 Loads all settings from environment variables with strict typing and validation.
 """
 
-from typing import Literal
-from pydantic import Field, field_validator
+from typing import Literal, Self
+
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.identity import APP_NAME, APP_VERSION
 
 
 class Settings(BaseSettings):
@@ -22,19 +25,20 @@ class Settings(BaseSettings):
     # -------------------------------------------------------------------------
     # Application
     # -------------------------------------------------------------------------
-    app_name: str = Field(default="Job Optimizer API", description="Application display name")
-    app_version: str = Field(default="0.1.0", description="Semantic version")
     debug: bool = Field(default=False, description="Enable debug mode")
     environment: Literal["development", "staging", "production"] = Field(
         default="development",
         description="Deployment environment",
     )
 
-    # -------------------------------------------------------------------------
-    # Server
-    # -------------------------------------------------------------------------
-    host: str = Field(default="0.0.0.0")
-    port: int = Field(default=8000, ge=1, le=65535)
+    @property
+    def app_name(self) -> str:
+        """Not a setting: it comes with the code, like the version."""
+        return APP_NAME
+
+    @property
+    def app_version(self) -> str:
+        return APP_VERSION
 
     # -------------------------------------------------------------------------
     # Database
@@ -55,9 +59,16 @@ class Settings(BaseSettings):
         description="HMAC secret key for signing API tokens",
     )
     algorithm: str = Field(default="HS256")
-    api_token_expire_days: int = Field(default=30, ge=1, le=365)
+    access_token_expire_minutes: int = Field(default=15, ge=1, le=60)
+    refresh_token_expire_days: int = Field(default=30, ge=1, le=365)
 
+    # The app whose Google sign-ins are accepted. Several (web, Android, iOS) are
+    # separated by commas. Empty: Google is off.
+    google_client_id: str = Field(default="")
 
+    # Shared with the Next.js server, which signs visitors in on their behalf: proves
+    # that the visitor address it gives can be believed. Empty: that address is ignored.
+    web_server_key: str = Field(default="", pattern=r"^$|^.{32,}$")
 
     # -------------------------------------------------------------------------
     # CORS
@@ -76,11 +87,24 @@ class Settings(BaseSettings):
     )
 
     # -------------------------------------------------------------------------
-    # AI Provider defaults (fallback)
+    # E-mails
     # -------------------------------------------------------------------------
-    default_ai_provider: str = Field(default="ollama")
-    default_ai_model: str = Field(default="gemma4:latest")
-    openai_api_key: str = Field(default="")
+    # Where the links of the e-mails lead.
+    web_app_url: str = Field(default="http://localhost:3000", pattern=r"^https?://[^/]+$")
+    # Empty: nothing is sent. In development the e-mails are written to MAIL_DIR.
+    smtp_host: str = Field(default="")
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str = Field(default="")
+    smtp_password: SecretStr = Field(default=SecretStr(""))
+    # starttls: port 587. tls: port 465. none: a local test server only.
+    smtp_security: Literal["starttls", "tls", "none"] = Field(default="starttls")
+    # The address alone: the name shown beside it is the product's.
+    mail_from: str = Field(default="")
+    mail_dir: str = Field(default="mails")
+
+    # -------------------------------------------------------------------------
+    # AI Provider
+    # -------------------------------------------------------------------------
     default_ai_base_url: str = Field(default="http://localhost:11434")
     llm_temperature: float = Field(default=0.3)
 
@@ -105,18 +129,27 @@ class Settings(BaseSettings):
     chat_reply_reserve_tokens: int = Field(default=1_500, ge=0)
 
     # -------------------------------------------------------------------------
+    # Following the AI calls (Langfuse) — off without the two keys
+    # -------------------------------------------------------------------------
+    langfuse_public_key: str = Field(default="")
+    langfuse_secret_key: SecretStr = Field(default=SecretStr(""))
+    # The European region of Langfuse Cloud.
+    langfuse_base_url: str = Field(default="https://cloud.langfuse.com", pattern=r"^https?://[^/]+$")
+    # Sends the CV, the offer and the answers too: for made-up CVs, in development.
+    langfuse_capture_content: bool = Field(default=False)
+
+    # -------------------------------------------------------------------------
     # File storage
     # -------------------------------------------------------------------------
     upload_dir: str = Field(default="uploads")
-    max_cv_size_mb: int = Field(default=10, ge=1, le=50)
+    # The application announces this same limit (MAX_CV_SIZE_MB in src/lib/cv-file.ts).
+    max_cv_size_mb: int = Field(default=5, ge=1, le=50)
     cv_dir: str = Field(default="cv")
-    secrets_dir: str = Field(default="secrets")
 
     # -------------------------------------------------------------------------
     # Allowed CV extensions
     # -------------------------------------------------------------------------
     allowed_cv_extensions: list[str] = Field(default=[".pdf", ".docx", ".txt"])
-    allowed_cv_mime_types: list[str] = Field(default=["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"])
 
     # -------------------------------------------------------------------------
     # OCR
@@ -137,6 +170,10 @@ class Settings(BaseSettings):
         return self.max_cv_size_mb * 1024 * 1024
 
     @property
+    def google_client_ids(self) -> list[str]:
+        return [value.strip() for value in self.google_client_id.split(",") if value.strip()]
+
+    @property
     def is_production(self) -> bool:
         """True when running in production environment."""
         return self.environment == "production"
@@ -151,6 +188,25 @@ class Settings(BaseSettings):
                 "postgresql+asyncpg://user:pass@host:port/db"
             )
         return v
+
+    @model_validator(mode="after")
+    def validate_emails(self) -> Self:
+        """A half-filled setup is refused at startup, not at the first e-mail."""
+        if self.smtp_host and not self.mail_from:
+            raise ValueError("MAIL_FROM is required with SMTP_HOST")
+        if self.smtp_username and self.smtp_security == "none":
+            raise ValueError("SMTP_SECURITY=none would send the SMTP password in clear")
+        if self.environment != "development" and not self.web_app_url.startswith("https://"):
+            raise ValueError("WEB_APP_URL must be the https address of the web app")
+        return self
+
+    @model_validator(mode="after")
+    def validate_tracing(self) -> Self:
+        if bool(self.langfuse_public_key) != bool(self.langfuse_secret_key.get_secret_value()):
+            raise ValueError("LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY go together")
+        if self.langfuse_capture_content and self.environment != "development":
+            raise ValueError("LANGFUSE_CAPTURE_CONTENT is for development only: it sends the CVs")
+        return self
 
 
 # Singleton — import this everywhere

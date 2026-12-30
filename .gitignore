@@ -66,6 +66,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# E-mails written in development: they hold sign-in links
+mails/
+
 # File uploads
 uploads/
 
@@ -90,4 +93,6 @@ Thumbs.db
 # Secrets
 secrets/*
 
-tests
+# Sauvegardes de base de données : elles contiennent des données personnelles.
+sauvegarde*.sql
+*_avant_*.sql

@@ -25,6 +25,7 @@ from app.schemas.chat import (
 from app.schemas.common import DeleteResponse, PaginatedResponse
 from app.services.chat_agent_services import ChatAgentService
 from app.services.chat_context_service import ChatContextService
+from app.services.provider_service import provider_error_code
 
 logger = get_logger(__name__)
 
@@ -84,6 +85,8 @@ async def chat_stream(
                 "conversation_id": str(conversation.id),
                 "message": None,
                 "error": "Chat failed. Please try again.",
+                # Same codes as the provider test: a refused key is the user's to fix.
+                "error_code": provider_error_code(exc),
                 "complete": False,
             }
             yield f"data: {json.dumps(error_event, ensure_ascii=False)}\n\n"

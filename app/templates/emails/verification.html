@@ -1,0 +1,11 @@
+{% extends "_layout.html" %}
+{% import "_parts.html" as ui %}
+{% block preview %}Un clic pour confirmer votre adresse. Lien valable 24 heures.{% endblock %}
+{% block title %}Confirmez votre adresse{% endblock %}
+{% block body %}
+{% call ui.paragraph() %}Merci d'avoir créé un compte {{ product }}. Confirmez que cette adresse est bien la vôtre.{% endcall %}
+{{ ui.button("Confirmer mon adresse", url) }}
+{% call ui.note() %}Ce lien est valable <strong>24 heures</strong> et ne sert qu'une fois. Passé ce délai, vous pourrez en demander un nouveau.{% endcall %}
+{{ ui.plain_link(url) }}
+{% endblock %}
+{% block reason %}Vous recevez cet e-mail car cette adresse a servi à créer un compte. Si ce n'est pas vous, ignorez-le.{% endblock %}

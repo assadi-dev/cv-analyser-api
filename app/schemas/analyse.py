@@ -57,7 +57,7 @@ class SSEDoneEvent(AppBaseModel):
 # ---------------------------------------------------------------------------
 
 class AnalyseRequest(AppBaseModel):
-    """Request body to start an AI analysis."""
+    """What an analysis attached to a candidature is started with."""
 
     candidature_id: uuid.UUID | None = Field(
         default=None,
@@ -69,7 +69,7 @@ class AnalyseRequest(AppBaseModel):
     )
     cv_id: uuid.UUID | None = Field(
         default=None,
-        description="CV to use — falls back to user's default CV",
+        description="The stored CV the text came from",
     )
     job_description: str = Field(
         ...,
@@ -77,7 +77,7 @@ class AnalyseRequest(AppBaseModel):
     )
     cv_text: str | None = Field(
         default=None,
-        description="Pre-extracted CV text — if None, the stored CV file is parsed",
+        description="Text of the CV to analyse",
     )
 
 class AnalyseRequestTemporary(AppBaseModel):

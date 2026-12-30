@@ -3,7 +3,7 @@ Integration tests for account removal.
 
 Removing an account has to leave nothing of the user behind: every row they
 own, every file they uploaded — and nothing of anybody else's touched. The
-rows live in nine tables spread over three levels (user -> candidature ->
+rows live in sixteen tables spread over three levels (user -> candidature ->
 contact, user -> conversation -> message, ...), and the files in a folder the
 database knows nothing about, so a regression here is silent: the request
 still answers 200 while personal data stays in the database or on disk.
@@ -13,6 +13,7 @@ table is added: it forces whoever adds it to decide how it is cleaned up.
 """
 
 import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -25,11 +26,18 @@ from app.core.exceptions import BadRequestError, NotFoundError
 from app.models import (
     CV,
     Analyse,
+    AuthSession,
     Candidature,
+    CandidatureStatusEvent,
     ChatConversation,
     ChatMessage,
     Contact,
+    EmailVerification,
+    FavoriteJobBoard,
+    Goal,
+    JobBoard,
     Kanban,
+    PasswordReset,
     Preference,
     User,
 )
@@ -53,6 +61,28 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
     shape that makes deletion order matter.
     """
     session.add(Preference(user_id=user.id))
+    session.add(Goal(user_id=user.id, applications_target=4, period="week", score_target=80))
+    session.add(
+        AuthSession(
+            user_id=user.id,
+            refresh_token_hash="0" * 64,
+            expires_at=datetime.now(UTC) + timedelta(days=30),
+        )
+    )
+
+    for link in (PasswordReset, EmailVerification):
+        session.add(
+            link(
+                user_id=user.id,
+                token_hash=uuid.uuid4().hex * 2,
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+
+    board = JobBoard(user_id=user.id, name="Apec")
+    session.add(board)
+    await session.flush()
+    session.add(FavoriteJobBoard(user_id=user.id, job_board_id=board.id))
 
     cv_folder = upload_root / str(user.id) / settings.cv_dir
     cv_folder.mkdir(parents=True)
@@ -97,6 +127,7 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
             cv_id=cvs[0].id,
             analyse_id=analyse.id if position == 0 else None,
             company_name=f"Acme {position}",
+            job_board_id=board.id,
             job_title="dev",
             status=status,
         )
@@ -108,6 +139,11 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
                 user_id=user.id,
                 status=status,
                 position=position,
+            )
+        )
+        session.add(
+            CandidatureStatusEvent(
+                candidature_id=candidature.id, user_id=user.id, status=status
             )
         )
         session.add(
@@ -150,6 +186,21 @@ async def rows_of(session, user_id: uuid.UUID) -> dict[str, int]:
             session, Contact, Contact.candidature_id.in_(owned_candidatures)
         ),
         "kanban": await count(session, Kanban, Kanban.user_id == user_id),
+        "candidature_status_events": await count(
+            session, CandidatureStatusEvent, CandidatureStatusEvent.user_id == user_id
+        ),
+        "goals": await count(session, Goal, Goal.user_id == user_id),
+        "auth_sessions": await count(session, AuthSession, AuthSession.user_id == user_id),
+        "password_resets": await count(
+            session, PasswordReset, PasswordReset.user_id == user_id
+        ),
+        "email_verifications": await count(
+            session, EmailVerification, EmailVerification.user_id == user_id
+        ),
+        "job_boards": await count(session, JobBoard, JobBoard.user_id == user_id),
+        "favorite_job_boards": await count(
+            session, FavoriteJobBoard, FavoriteJobBoard.user_id == user_id
+        ),
     }
 
 
@@ -179,6 +230,13 @@ class TestRemoveUser:
             "candidatures": 0,
             "contacts": 0,
             "kanban": 0,
+            "candidature_status_events": 0,
+            "goals": 0,
+            "auth_sessions": 0,
+            "password_resets": 0,
+            "email_verifications": 0,
+            "job_boards": 0,
+            "favorite_job_boards": 0,
         }
 
     async def test_removes_the_uploaded_files(
@@ -278,5 +336,12 @@ def test_every_table_is_covered():
         "candidatures",
         "contacts",
         "kanban",
+        "candidature_status_events",
+        "goals",
+        "auth_sessions",
+        "password_resets",
+        "email_verifications",
+        "job_boards",
+        "favorite_job_boards",
     }
     assert set(Base.metadata.tables) == covered

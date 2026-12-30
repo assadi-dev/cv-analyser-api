@@ -1,0 +1,6 @@
+{% extends "_layout.txt" %}
+{% block body %}Merci d'avoir créé un compte {{ product }}. Confirmez que cette adresse est bien la vôtre :
+{{ url }}
+
+Ce lien est valable 24 heures et ne sert qu'une fois. Passé ce délai, vous pourrez en demander un nouveau.{% endblock %}
+{% block reason %}Vous recevez cet e-mail car cette adresse a servi à créer un compte. Si ce n'est pas vous, ignorez-le.{% endblock %}

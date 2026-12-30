@@ -46,6 +46,38 @@ class BadRequestError(AppError):
     error_code = "BAD_REQUEST"
 
 
+class InvalidResetLinkError(BadRequestError):
+    """Unknown, expired or already used: the answer never says which one."""
+    error_code = "INVALID_RESET_LINK"
+
+    def __init__(self) -> None:
+        super().__init__(detail="This reset link is invalid or has expired")
+
+
+class InvalidVerificationLinkError(BadRequestError):
+    """Unknown, expired or already used: the answer never says which one."""
+    error_code = "INVALID_VERIFICATION_LINK"
+
+    def __init__(self) -> None:
+        super().__init__(detail="This verification link is invalid or has expired")
+
+
+class WrongPasswordError(BadRequestError):
+    """Not a 401: the session is fine, and the client must not close it."""
+
+    error_code = "INVALID_PASSWORD"
+
+    def __init__(self) -> None:
+        super().__init__(detail="The password is not the right one")
+
+
+class UnchangedEmailError(BadRequestError):
+    error_code = "EMAIL_UNCHANGED"
+
+    def __init__(self) -> None:
+        super().__init__(detail="This is already the address of the account")
+
+
 class ValidationError(AppError):
     """Request body failed schema validation."""
     status_code = 422
@@ -75,6 +107,15 @@ class UnauthorizedError(AppError):
 
     def __init__(self, detail: str = "Authentication required") -> None:
         super().__init__(detail=detail)
+
+
+class InvalidCredentialsError(AppError):
+    """Wrong password or unknown e-mail: the answer never says which one."""
+    status_code = 401
+    error_code = "INVALID_CREDENTIALS"
+
+    def __init__(self) -> None:
+        super().__init__(detail="Invalid email or password")
 
 
 class InvalidTokenError(AppError):
@@ -108,6 +149,21 @@ class ForbiddenError(AppError):
         super().__init__(detail=detail)
 
 
+class EmailChangeNotAllowedError(ForbiddenError):
+    error_code = "EMAIL_CHANGE_NOT_ALLOWED"
+
+    def __init__(self) -> None:
+        super().__init__(detail="The address of this account cannot be changed")
+
+
+class EmailNotVerifiedError(ForbiddenError):
+    """The time given to confirm the address is over."""
+    error_code = "EMAIL_NOT_VERIFIED"
+
+    def __init__(self) -> None:
+        super().__init__(detail="Confirm your email address to continue")
+
+
 # ---------------------------------------------------------------------------
 # 404 — Not Found
 # ---------------------------------------------------------------------------
@@ -134,6 +190,17 @@ class ConflictError(AppError):
     error_code = "CONFLICT"
 
 
+class AIServiceNotConfiguredError(ConflictError):
+    """The user has not chosen an AI service, or not all of its settings."""
+    error_code = "AI_SERVICE_NOT_CONFIGURED"
+
+    def __init__(self, cause: str, provider: str | None = None) -> None:
+        super().__init__(
+            detail="The AI service is not fully set up",
+            context={"cause": cause, "provider": provider},
+        )
+
+
 class DuplicateError(ConflictError):
     """Entity with the same unique key already exists."""
     error_code = "DUPLICATE_ENTITY"
@@ -143,6 +210,14 @@ class DuplicateError(ConflictError):
             detail=f"{resource} with this {field} already exists",
             context={"resource": resource, "field": field},
         )
+
+
+class GoogleAccountNotLinkedError(ConflictError):
+    """An account has this e-mail, but nothing proves that it belongs to the same person."""
+    error_code = "GOOGLE_ACCOUNT_NOT_LINKED"
+
+    def __init__(self) -> None:
+        super().__init__(detail="An account with this e-mail exists and is not linked to Google")
 
 
 # ---------------------------------------------------------------------------
@@ -173,8 +248,15 @@ class RateLimitError(AppError):
     status_code = 429
     error_code = "RATE_LIMIT_EXCEEDED"
 
-    def __init__(self, detail: str = "Too many requests. Please try again later.") -> None:
-        super().__init__(detail=detail)
+    def __init__(
+        self,
+        detail: str = "Too many requests. Please try again later.",
+        retry_after: int | None = None,
+    ) -> None:
+        super().__init__(
+            detail=detail,
+            context={"retry_after": retry_after} if retry_after is not None else None,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -212,7 +294,7 @@ class AIProviderError(AppError):
 
 
 class AuthServiceError(AppError):
-    """better-auth service is unavailable."""
+    """The service that proves who someone is cannot be used (Google, better-auth)."""
     status_code = 502
     error_code = "AUTH_SERVICE_ERROR"
 

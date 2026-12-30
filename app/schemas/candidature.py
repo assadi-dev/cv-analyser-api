@@ -1,6 +1,7 @@
 """Candidature and Contact Pydantic schemas."""
 
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import Field, HttpUrl, StringConstraints, field_validator
@@ -47,11 +48,12 @@ class CandidatureCreate(AppBaseModel):
     company_region: str | None = Field(default=None, max_length=100)
     company_country: str | None = Field(default=None, max_length=100)
     job_title: str = Field(..., min_length=1, max_length=255)
-    contract_type: ContractType = Field(default="CDI")
-    work_mode: WorkMode = Field(default="hybrid")
+    # None means the offer does not say: a default would end up in the statistics.
+    contract_type: ContractType | None = None
+    work_mode: WorkMode | None = None
 
     # Source
-    source_platform: str | None = Field(default=None, max_length=100)
+    job_board_id: uuid.UUID | None = Field(default=None, description="One of the caller's job boards")
     source_name: str | None = Field(default=None, max_length=255)
     source_url: str | None = Field(default=None)
 
@@ -97,7 +99,7 @@ class CandidatureUpdate(AppBaseModel):
     job_title: str | None = Field(default=None, max_length=255)
     contract_type: ContractType | None = None
     work_mode: WorkMode | None = None
-    source_platform: str | None = Field(default=None, max_length=100)
+    job_board_id: uuid.UUID | None = Field(default=None, description="One of the caller's job boards")
     source_name: str | None = Field(default=None, max_length=255)
     source_url: str | None = None
     cv_id: uuid.UUID | None = None
@@ -161,6 +163,14 @@ class CandidatureMoveResponse(AppBaseModel):
     status: str
     position: int
 
+class JobBoardRef(AppBaseModel):
+    """The job board of a candidature, as much as a screen shows of it."""
+
+    id: uuid.UUID
+    name: str
+    logo: str | None
+
+
 class CandidatureResponse(IDSchema, TimestampSchema):
     """Full candidature response with nested contacts."""
 
@@ -172,9 +182,11 @@ class CandidatureResponse(IDSchema, TimestampSchema):
     company_region: str | None
     company_country: str | None
     job_title: str
-    contract_type: str
-    work_mode: str
-    source_platform: str | None
+    contract_type: str | None
+    work_mode: str | None
+    job_board_id: uuid.UUID | None
+    job_board: JobBoardRef | None = None
+    source_name: str | None
     source_url: str | None
     status: str
     notes: str | None
@@ -202,15 +214,26 @@ class CandidatureSummary(IDSchema, TimestampSchema):
     company_name: str
     job_title: str
     status: str
-    contract_type: str
-    work_mode: str
-    source_platform: str | None
+    contract_type: str | None
+    work_mode: str | None
+    job_board_id: uuid.UUID | None
+    job_board: JobBoardRef | None = None
+    source_name: str | None
     source_url: str | None
     company_city: str | None
     company_region: str | None
     company_country: str | None
     notes: str | None
+    cv_id: uuid.UUID | None
+    analyse_id: uuid.UUID | None
     #contacts: list[ContactResponse] = Field(default_factory=list)
+
+
+class BoardCard(CandidatureSummary):
+    """A candidature on the board, with what is read from other tables."""
+
+    score: int | None = Field(default=None, description="Global score of its analysis. None until one is complete")
+    sent_at: datetime | None = Field(default=None, description="When it was sent. None while it is still to be sent")
 
 
 class KanbanBoardResponse(AppBaseModel):
@@ -225,4 +248,4 @@ class KanbanBoardResponse(AppBaseModel):
     leaves, and there would be nowhere left to drop a card back into.
     """
 
-    columns: dict[str, list[CandidatureSummary]]
+    columns: dict[str, list[BoardCard]]

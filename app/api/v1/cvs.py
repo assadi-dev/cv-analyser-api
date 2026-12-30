@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -30,6 +31,14 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/cvs", tags=["CVs"])
 cv_upload_service = CVUploadService()
 
+# From the extension, checked at upload. The stored `mime_type` is what the
+# browser declared: served as is, a "PDF" could come back as a web page.
+MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".txt": "text/plain; charset=utf-8",
+}
+
 
 
 @router.get(
@@ -44,6 +53,28 @@ async def list_cvs(
     repo = CVRepository(db)
     cvs = await repo.list_for_user(uuid.UUID(user_id))
     return [CVResponse.model_validate(cv) for cv in cvs]
+
+
+@router.get(
+    "/{cv_id}/file",
+    response_class=FileResponse,
+    summary="Read the file of a CV",
+)
+async def read_cv_file(
+    cv_id: uuid.UUID,
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> FileResponse:
+    """A PDF opens in the page; anything else is offered as a download."""
+    cv, path = await CVService(db).get_file(uuid.UUID(user_id), cv_id)
+    return FileResponse(
+        path,
+        media_type=MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"),
+        # The user can rename a CV: the file keeps the extension that opens it.
+        filename=cv.name if cv.name.lower().endswith(path.suffix.lower()) else f"{cv.name}{path.suffix}",
+        content_disposition_type="inline" if path.suffix.lower() == ".pdf" else "attachment",
+        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+    )
 
 
 @router.post(
@@ -88,9 +119,9 @@ async def extract_cv(
 @router.put(
     "/{cv_id}",
     response_model=CVResponse,
-    summary="Update a CV",
+    summary="Rename a CV",
 )
-async def update_cv(
+async def rename_cv(
     cv_id: uuid.UUID,
     body: CVUpdateRequest,
     user_id: str = Depends(get_current_user_id),
@@ -98,8 +129,8 @@ async def update_cv(
 
 ) -> CVResponse:
     cv_service = CVService(db)
-    cv = await cv_service.update_cv(cv_id, body)
-    logger.info("CV updated", extra={"user_id": user_id, "cv_id": str(cv_id)})
+    cv = await cv_service.rename_cv(uuid.UUID(user_id), cv_id, body.name)
+    logger.info("CV renamed", extra={"user_id": user_id, "cv_id": str(cv_id)})
     return CVResponse.model_validate(cv)
 
 
@@ -129,7 +160,7 @@ async def delete_cv(
     db: AsyncSession = Depends(get_db),
 ) -> DeleteResponse:
     cv_service = CVService(db)
-    await cv_service.delete_cv(cv_id)
+    await cv_service.delete_cv(uuid.UUID(user_id), cv_id)
     return DeleteResponse(message="CV deleted successfully", id=cv_id)
 
 

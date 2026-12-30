@@ -7,9 +7,8 @@ from pydantic import Field
 from app.schemas.common import AppBaseModel, IDSchema, TimestampSchema
 
 class CVUpdateRequest(AppBaseModel):
-    """Request to update a CV."""
-    name: str | None = None
-    is_default: bool | None = None
+    """Request to rename a CV. The default one is chosen on its own route, which unsets the others."""
+    name: str = Field(min_length=1, max_length=255)
 
 class CVResponse(IDSchema, TimestampSchema):
     """Full CV metadata response."""

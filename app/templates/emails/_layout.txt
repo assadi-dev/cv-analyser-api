@@ -1,0 +1,9 @@
+Bonjour{% if first_name %} {{ first_name }}{% endif %},
+
+{% block body %}{% endblock %}
+
+
+--
+{% block reason %}{% endblock %}
+
+{{ product }}, l'analyse de CV face à une offre d'emploi.

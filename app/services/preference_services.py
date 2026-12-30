@@ -7,7 +7,7 @@ from app.repositories.user_repo import UserRepository
 from app.schemas.preference import PreferencesResponseByUser
 import uuid
 from fastapi.exceptions import HTTPException
-from app.core.exceptions import BadRequestError
+from app.core.exceptions import BadRequestError, NotFoundError
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import get_logger
 from app.repositories.preference_repo import PreferenceRepository
@@ -32,6 +32,8 @@ class PreferenceService:
         Get the settings for a user.
         """
         preferences = await self.preference_repo.get_by_user_id(uuid.UUID(user_id))
+        if preferences is None:
+            raise NotFoundError("Preferences")
         return PreferencesResponseByUser.model_validate(preferences)
 
     async def update_analysis_preferences(self, user_id: str, inputs: Any) -> PreferencesResponseByUser:
@@ -55,8 +57,8 @@ class PreferenceService:
         """
         Update the profile for a user.
         """
-        # Convert Pydantic model to dict if needed
-        update_data = inputs.model_dump(exclude_none=True) if hasattr(inputs, "model_dump") else inputs
+        # What is not sent stays; a title sent as null is cleared.
+        update_data = inputs.model_dump(exclude_unset=True) if hasattr(inputs, "model_dump") else inputs
 
         existing_user = await self.user_repo.get_by_id(uuid.UUID(user_id))
         if not existing_user:
@@ -77,6 +79,12 @@ class PreferenceService:
         await self.preference_repo.clear_all_user_settings(uuid.UUID(user_id))
 
 
+    async def mark_welcome_seen(self, user_id: str) -> None:
+        """The welcome window will not open by itself again, on any device."""
+        user = await self.user_repo.get_by_id_with_preferences(uuid.UUID(user_id))
+        user.preferences.welcome_seen = True
+        await self.db.commit()
+
     async def update_ai_provider(self, user_id: str, inputs: Any) -> ProviderPreferencesResponse:
         """
         Update the AI provider for a user.
@@ -94,6 +102,7 @@ class PreferenceService:
         user.preferences.ai_model = inputs.ai_model
         user.preferences.ai_base_url = inputs.ai_base_url
         user.preferences.ai_api_key_encrypted = inputs.ai_api_key
+        user.preferences.ai_configured = user.preferences.missing_ai_setting is None
 
         await self.db.commit()
         await self.db.refresh(user)

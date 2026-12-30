@@ -1,7 +1,8 @@
 """
 Model catalog service — asks each AI provider which models it currently offers.
 
-Supports: OpenAI, Anthropic, Groq, Mistral, OpenRouter, Ollama.
+Supports: OpenAI, Anthropic, Groq, Mistral, OpenRouter, Ollama, and any custom
+service whose API is compatible with OpenAI's.
 
 The lists are fetched live so the settings page never goes stale when a provider
 ships or retires a model. Chat-capable models only: providers also list
@@ -21,6 +22,11 @@ import httpx
 from cryptography.fernet import InvalidToken
 
 from app.core.config import settings
+from app.core.endpoint_guard import (
+    ensure_endpoint_allowed,
+    guarded_transport,
+    normalize_custom_endpoint,
+)
 from app.core.exceptions import AIProviderError, BadRequestError
 from app.core.logging import get_logger
 from app.models.preference import Preference
@@ -38,7 +44,11 @@ _PROVIDER_LABELS: dict[str, str] = {
     "mistral": "Mistral",
     "openrouter": "OpenRouter",
     "ollama": "Ollama",
+    "custom": "The custom service",
 }
+
+# The two whose address is typed by the user.
+_WITH_ADDRESS: frozenset[str] = frozenset({"ollama", "custom"})
 
 # These endpoints refuse anonymous calls. OpenRouter's catalog is public, and a
 # local Ollama server has no key at all.
@@ -128,6 +138,11 @@ def parse_openrouter_models(payload: Any) -> list[str]:
         if output is None or output == ["text"]:
             ids.append(item["id"])
     return ids
+
+
+def parse_custom_models(payload: Any) -> list[str]:
+    # Nothing says what these models do, so all of them are listed.
+    return [item["id"] for item in _items(payload, "data", "custom")]
 
 
 def parse_ollama_models(payload: Any) -> list[str]:
@@ -245,6 +260,12 @@ class ModelCatalogService:
         # Only tests pass a transport (httpx.MockTransport) — production uses the real network.
         self._transport = transport
 
+    def _transport_for(self, provider: AIProvider) -> httpx.AsyncBaseTransport | None:
+        """An address typed by the user goes through the guard, the others are ours."""
+        if self._transport is not None or provider not in _WITH_ADDRESS:
+            return self._transport
+        return guarded_transport()
+
     @staticmethod
     def resolve_credentials(
         provider: AIProvider,
@@ -261,7 +282,7 @@ class ModelCatalogService:
         requested provider: another provider's key is useless here.
 
         Returns:
-            (api_key, base_url) — base_url is only meaningful for Ollama.
+            (api_key, base_url) — base_url is only meaningful for Ollama and a custom service.
 
         Raises:
             BadRequestError: the stored key can no longer be decrypted.
@@ -270,8 +291,13 @@ class ModelCatalogService:
         if saved is not None and saved.ai_provider != provider:
             saved = None
 
+        # A saved key only ever goes to the address it was saved with.
+        typed_url = (draft_base_url or "").strip().rstrip("/")
+        saved_url = ((saved.ai_base_url if saved is not None else None) or "").strip().rstrip("/")
+        moved = provider in _WITH_ADDRESS and typed_url not in ("", saved_url)
+
         api_key = (draft_api_key or "").strip()
-        if not api_key and saved is not None and saved.ai_api_key_encrypted:
+        if not api_key and not moved and saved is not None and saved.ai_api_key_encrypted:
             try:
                 api_key = ProviderService.decrypt_api_key(saved.ai_api_key_encrypted)
             except InvalidToken as exc:
@@ -281,11 +307,9 @@ class ModelCatalogService:
 
         base_url = ""
         if provider == "ollama":
-            base_url = (
-                (draft_base_url or "").strip()
-                or (saved.ai_base_url if saved is not None and saved.ai_base_url else "")
-                or settings.default_ai_base_url
-            )
+            base_url = typed_url or saved_url or settings.default_ai_base_url
+        elif provider == "custom":
+            base_url = typed_url or saved_url
         return api_key, base_url
 
     async def list_models(
@@ -298,7 +322,7 @@ class ModelCatalogService:
         Fetches the chat models `provider` offers, sorted alphabetically.
 
         Raises:
-            BadRequestError: a required API key or a valid Ollama URL is missing.
+            BadRequestError: a required API key or a valid URL is missing, or the URL is refused.
             AIProviderError: the provider is unreachable, rejects the key, or answers nonsense.
         """
         if provider in _KEY_REQUIRED and not api_key:
@@ -307,8 +331,12 @@ class ModelCatalogService:
             )
 
         ollama_url = self._validated_ollama_url(base_url) if provider == "ollama" else ""
+        custom_url = normalize_custom_endpoint(base_url) if provider == "custom" else ""
+        await ensure_endpoint_allowed(ollama_url or custom_url)
 
-        async with httpx.AsyncClient(timeout=_TIMEOUT, transport=self._transport) as client:
+        async with httpx.AsyncClient(
+            timeout=_TIMEOUT, transport=self._transport_for(provider)
+        ) as client:
             if provider == "anthropic":
                 ids = await self._list_anthropic(client, api_key)
             elif provider == "ollama":
@@ -317,6 +345,11 @@ class ModelCatalogService:
                     client, provider, f"{ollama_url}/api/tags", headers=_bearer(api_key)
                 )
                 ids = parse_ollama_models(payload)
+            elif provider == "custom":
+                payload = await self._get_json(
+                    client, provider, f"{custom_url}/models", headers=_bearer(api_key)
+                )
+                ids = parse_custom_models(payload)
             else:
                 url, parse = _BEARER_CATALOGS[provider]
                 payload = await self._get_json(client, provider, url, headers=_bearer(api_key))
@@ -365,7 +398,8 @@ class ModelCatalogService:
     async def _fetch_context_window(
         self, provider: AIProvider, model: str, api_key: str, base_url: str
     ) -> int | None:
-        if provider == "openai":
+        # Neither says how large its models are.
+        if provider in ("openai", "custom"):
             return None
         if provider in _KEY_REQUIRED and not api_key:
             return None
@@ -462,7 +496,9 @@ class ModelCatalogService:
                 provider=provider, detail=f"{label} did not answer in time"
             ) from exc
         except httpx.HTTPError as exc:
-            hint = " — check the URL and that the server is running" if provider == "ollama" else ""
+            hint = (
+                " — check the URL and that the server is running" if provider in _WITH_ADDRESS else ""
+            )
             raise AIProviderError(provider=provider, detail=f"Cannot reach {label}{hint}") from exc
         except ValueError as exc:
             raise AIProviderError(

@@ -5,11 +5,14 @@ Extracts keywords from the job offer and measures how many
 appear in the candidate's CV, producing an ATS score (0-100).
 """
 
+import html
 import re
 import unicodedata
 from collections import Counter
 from collections.abc import Iterable
 
+from app.agents.nodes.ats_gender import masculine, strip_inclusive_endings
+from app.agents.nodes.ats_noise import NOISE
 from app.agents.state import AnalyseState
 from app.core.logging import get_logger
 
@@ -41,7 +44,7 @@ STOPWORDS: frozenset[str] = frozenset({
     "fait", "faites", "fais", "peut", "peux", "pouvez", "pourra", "doit",
     "dois", "devez", "devra", "va", "vas", "vont", "aller", "prendre",
     "prend", "mettre", "met", "existe", "existent", "permet", "permettre",
-    "rejoins", "rejoindre", "travailler", "travaille",
+    "rejoins", "rejoindre", "travailler", "travaille", "chargee", "recherchee",
     # French — job-ad filler nouns / adjectives
     "poste", "profil", "mission", "missions", "offre", "offres", "entreprise",
     "societe", "equipe", "equipes", "candidat", "candidate", "candidature",
@@ -78,12 +81,25 @@ SHORT_TECH_TOKENS: frozenset[str] = frozenset({
 
 MIN_TOKEN_LENGTH = 3
 
+# "concevez", "deployez": a verb addressed to the reader. No skill ends that way.
+VERB_ENDING = "ez"
+
 # Words start with a letter, then allow the punctuation found in tech terms
 # ("node.js", "c++", "c#", "ci-cd", "scikit-learn").
 _TOKEN_RE = re.compile(r"[a-z][a-z0-9+#._-]*")
 
 # Punctuation that is meaningful inside a token but noise at its edges.
 _EDGE_CHARS = "._-"
+
+# What an offer pasted from a web page or written in Markdown brings along, and
+# that is not wording: pictures, targets of links, addresses, HTML tags.
+_MARKUP_RE = re.compile(
+    r"!\[[^\[\]]*\]\([^()]*\)"  # ![logo](https://...)
+    r"|(?<=\])\([^()]*\)"  # the target of [the job](https://...)
+    r"|\b(?:https?://|www\.)[^\s<>\"]+"
+    r"|</?[a-z][^<>]*>",
+    re.IGNORECASE,
+)
 
 
 def fold_accents(text: str) -> str:
@@ -111,6 +127,7 @@ def tokenize(text: str) -> list[str]:
 
     - Lowercases and folds accents
     - Keeps tech punctuation inside tokens, trims it at the edges
+    - Drops the words of a job ad that name no skill (verbs, durations, towns)
     - Drops stopwords and tokens shorter than MIN_TOKEN_LENGTH,
       except known short tech terms (js, ci, ux, c++, ...)
 
@@ -120,12 +137,12 @@ def tokenize(text: str) -> list[str]:
     Returns:
         Tokens in order of appearance (duplicates kept, for frequency counts).
     """
-    normalized = fold_accents(text.lower())
+    normalized = strip_inclusive_endings(fold_accents(text.lower()))
 
     tokens: list[str] = []
     for raw in _TOKEN_RE.findall(normalized):
         token = raw.strip(_EDGE_CHARS)
-        if not token or token in STOPWORDS:
+        if not token or token in STOPWORDS or token in NOISE or token.endswith(VERB_ENDING):
             continue
         if len(token) < MIN_TOKEN_LENGTH and token not in SHORT_TECH_TOKENS:
             continue
@@ -138,17 +155,34 @@ def token_variants(token: str) -> set[str]:
     """
     Returns the equivalent spellings of a token.
 
-    Lets "node.js" match "nodejs" and "ci-cd" match "cicd", which are the
-    same skill written differently in a CV and in a job offer.
+    Lets "node.js" match "nodejs", "ci-cd" match "cicd" and "developpeuse"
+    match "developpeur": the same thing written differently in a CV and in a
+    job offer.
 
     Args:
         token: A normalized token.
 
     Returns:
-        Set containing the token and its punctuation-free form.
+        The token, its punctuation-free form and the masculine of both.
     """
     compact = token.replace(".", "").replace("-", "").replace("_", "")
-    return {token, compact} if compact else {token}
+    spellings = {token, compact} if compact else {token}
+    return spellings | {masculine(spelling) for spelling in spellings}
+
+
+def strip_markup(text: str) -> str:
+    """
+    Keeps the wording of an offer, without its addresses and tags.
+
+    Otherwise "https" or "utm_source" would count as skills the CV lacks.
+
+    Args:
+        text: An offer, in plain text, Markdown or with bits of HTML.
+
+    Returns:
+        The text a reader would see.
+    """
+    return _MARKUP_RE.sub(" ", html.unescape(text))
 
 
 def extract_keywords(text: str, top_n: int = 40) -> list[str]:
@@ -164,7 +198,12 @@ def extract_keywords(text: str, top_n: int = 40) -> list[str]:
     Returns:
         List of keywords sorted by frequency (most common first).
     """
-    counter = Counter(tokenize(text))
+    # A job written in both genders is one demand, under its first spelling:
+    # the application looks that spelling up in the offer to show it.
+    spellings: dict[str, str] = {}
+    counter: Counter[str] = Counter()
+    for token in tokenize(strip_markup(text)):
+        counter[spellings.setdefault(masculine(token), token)] += 1
     return [word for word, _ in counter.most_common(top_n)]
 
 
@@ -238,6 +277,10 @@ def compute_ats_node(state: AnalyseState) -> dict:
     cv_vocabulary = extract_vocabulary(state["cv_text"])
 
     score, found, missing = compute_ats_score(cv_vocabulary, job_keywords)
+    # The offer's most repeated words first: the cut below must drop the least
+    # important ones, not the end of the alphabet.
+    found.sort(key=job_keywords.index)
+    missing.sort(key=job_keywords.index)
 
     progress_event = {
         "type": "progress",
@@ -247,6 +290,8 @@ def compute_ats_node(state: AnalyseState) -> dict:
             "score_ats": score,
             "keywords_found_count": len(found),
             "keywords_missing_count": len(missing),
+            # Shown while the rest of the analysis runs.
+            "keywords_found": found,
         },
     }
 

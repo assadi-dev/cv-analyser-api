@@ -3,24 +3,28 @@ from app.schemas.candidature import CandidatureUpdate
 from app.core.exceptions import NotFoundError
 from sqlalchemy.ext.asyncio.session import AsyncSession
 from app.models.analyse import Analyse
+from app.models.candidature_status_event import CandidatureStatusEvent
 from app.models.kanban import Kanban
 from app.repositories.analyse_repo import AnalyseRepository
 from app.repositories.candidature_repo import CandidatureRepository
 from app.repositories.chat_conversation_repo import ChatConversationRepository
 from app.repositories.contact_repo import ContactRepository
 from app.repositories.cv_repo import CVRepository
+from app.repositories.job_board_repo import JobBoardRepository
 from app.repositories.kanban_repo import KanbanRepository
+from app.repositories.stats_repo import StatsRepository
 from app.schemas.candidature import (
+    BoardCard,
     CandidatureCreate,
     CandidatureMove,
     CandidatureMoveResponse,
     CandidatureResponse,
     CandidatureStatus,
-    CandidatureSummary,
     KanbanBoardResponse,
 )
 from typing import get_args
 from app.core.logging import get_logger
+from app.services.stats_calculator import read_progress
 from app.factory.candidature_factory import CandidatureFactory
 import uuid
 logger = get_logger(__name__)
@@ -31,7 +35,9 @@ logger = get_logger(__name__)
 CLEARABLE_FIELDS = frozenset(
     {
         "company_city",
-        "source_platform",
+        "contract_type",
+        "work_mode",
+        "job_board_id",
         "source_name",
         "source_url",
         "cv_id",
@@ -48,7 +54,8 @@ class CandidatureService:
     Note on `status`: it is stored twice — on `candidatures.status` and on
     `kanban.status`. Every method here that writes a status must write both,
     in the same transaction. See the debt note on app/models/kanban.py for
-    why, and how to repay it.
+    why, and how to repay it. A change also goes through `_record_status`,
+    which keeps its date.
     """
 
     def __init__(self, db: AsyncSession):
@@ -56,9 +63,16 @@ class CandidatureService:
         self.candidature_repo = CandidatureRepository(db)
         self.contact_repo = ContactRepository(db)
         self.cv_repo = CVRepository(db)
+        self.job_board_repo = JobBoardRepository(db)
         self.analyse_repo = AnalyseRepository(db)
         self.conversation_repo = ChatConversationRepository(db)
         self.kanban_repo = KanbanRepository(db)
+
+    def _record_status(self, user_id: uuid.UUID, candidature_id: uuid.UUID, status: str) -> None:
+        """Adds a status to the history. Written with the change itself, or not at all."""
+        self.db.add(
+            CandidatureStatusEvent(user_id=user_id, candidature_id=candidature_id, status=status)
+        )
 
     async def _assert_cv_owned(self, user_id: uuid.UUID, cv_id: uuid.UUID | None) -> None:
         """
@@ -72,6 +86,13 @@ class CandidatureService:
             return
         if await self.cv_repo.get_by_user_and_id(user_id, cv_id) is None:
             raise NotFoundError(resource="CV", resource_id=str(cv_id))
+
+    async def _assert_job_board_owned(self, user_id: uuid.UUID, job_board_id: uuid.UUID | None) -> None:
+        """Same reasoning as `_assert_cv_owned`."""
+        if job_board_id is None:
+            return
+        if await self.job_board_repo.get_by_user_and_id(user_id, job_board_id) is None:
+            raise NotFoundError(resource="JobBoard", resource_id=str(job_board_id))
 
     async def _copy_analyse_for(
         self, user_id: uuid.UUID, analyse_id: uuid.UUID | None
@@ -107,6 +128,7 @@ class CandidatureService:
 
     async def create_candidature(self, inputs: CandidatureCreate, user_id: uuid.UUID) -> CandidatureResponse:
         await self._assert_cv_owned(user_id, inputs.cv_id)
+        await self._assert_job_board_owned(user_id, inputs.job_board_id)
         analyse = await self._copy_analyse_for(user_id, inputs.analyse_id)
         candidature = CandidatureFactory.candidature_create_to_model(inputs, user_id)
         if analyse is not None:
@@ -119,6 +141,7 @@ class CandidatureService:
             user_id=user_id,
             status=candidature.status,
         )
+        self._record_status(user_id, candidature.id, candidature.status)
         candidature_response = CandidatureFactory.candidature_model_to_response(candidature)
         logger.info(
                 "Candidature created",
@@ -148,16 +171,25 @@ class CandidatureService:
         would make one disappear as its last card leaves, leaving nowhere to
         drop a card back into.
         """
-        columns: dict[str, list[CandidatureSummary]] = {
+        columns: dict[str, list[BoardCard]] = {
             status: [] for status in get_args(CandidatureStatus)
         }
 
-        for candidature, board_status in await self.candidature_repo.list_board_for_user(user_id):
+        history: dict[uuid.UUID, list] = {}
+        for event in await StatsRepository(self.db).list_status_events(user_id):
+            history.setdefault(event.candidature_id, []).append(event)
+
+        for candidature, board_status, score in await self.candidature_repo.list_board_for_user(user_id):
+            # The same reading as the dashboard: both must give the same date.
+            progress = read_progress(
+                candidature.status, history.get(candidature.id, []), candidature.created_at
+            )
+            card = BoardCard.model_validate(candidature).model_copy(
+                update={"score": score, "sent_at": progress.sent_at}
+            )
             # A status outside the known set would otherwise be silently
             # dropped; give it a column rather than losing the card.
-            columns.setdefault(board_status, []).append(
-                CandidatureSummary.model_validate(candidature)
-            )
+            columns.setdefault(board_status, []).append(card)
 
         return KanbanBoardResponse(columns=columns)
 
@@ -177,6 +209,8 @@ class CandidatureService:
         # set as a column. Left out of `changes` so they never reach setattr.
         changes.pop("contacts", None)
         await self._assert_cv_owned(user_id, changes.get("cv_id"))
+        await self._assert_job_board_owned(user_id, changes.get("job_board_id"))
+        previous_status = candidature.status
         updated = await self.candidature_repo.apply_changes(candidature, changes)
         if inputs.contacts is not None:
             await self.contact_repo.replace_all(candidature_id, inputs.contacts)
@@ -186,6 +220,8 @@ class CandidatureService:
         if inputs.status is not None:
             entry = await self._ensure_entry(user_id, candidature_id, updated.status)
             await self.kanban_repo.set_status(entry, inputs.status)
+            if inputs.status != previous_status:
+                self._record_status(user_id, candidature_id, inputs.status)
         return CandidatureResponse.model_validate(updated)
 
 
@@ -193,6 +229,8 @@ class CandidatureService:
         candidature = await self.candidature_repo.get_by_user_and_id(user_id, candidature_id)
         if candidature is None:
             raise NotFoundError(resource="Candidature", resource_id=str(candidature_id))
+        if status != candidature.status:
+            self._record_status(user_id, candidature_id, status)
         updated = await self.candidature_repo.update(candidature, status=status)
         # Coming from the status select, not the board: there is no drop index,
         # so the card lands at the end of its target column.
@@ -228,6 +266,9 @@ class CandidatureService:
             before_id=inputs.before_id,
             after_id=inputs.after_id,
         )
+        # Reordering inside a column is not a change of status.
+        if inputs.status != candidature.status:
+            self._record_status(user_id, candidature_id, inputs.status)
         await self.candidature_repo.update(candidature, status=inputs.status)
 
         logger.info(

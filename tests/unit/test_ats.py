@@ -6,7 +6,7 @@ Tests keyword extraction, ATS score computation, and edge cases.
 
 import pytest
 
-from app.agents.nodes.ats import compute_ats_score, extract_keywords, extract_vocabulary
+from app.agents.nodes.ats import compute_ats_score, extract_keywords, extract_vocabulary, tokenize
 
 
 class TestExtractKeywords:
@@ -22,6 +22,19 @@ class TestExtractKeywords:
         assert "le" not in result
         assert "les" not in result
         assert "avec" not in result
+
+    def test_reads_the_same_offer_in_plain_text_and_in_markdown(self):
+        plain = "Développeur Python\nNos API avec FastAPI, C++ et Node.js\nVoir l'annonce"
+        markdown = (
+            "# Développeur __Python__\n\n- Nos API avec **FastAPI**, `C++` et _Node.js_\n\n"
+            "Voir [l'annonce](https://jobs.example.org/backend?utm_source=x)\n"
+            "![logo](https://cdn.example.org/logo.png) www.example.org/poste&nbsp;<br/>"
+        )
+        assert extract_keywords(markdown) == extract_keywords(plain)
+
+    def test_keeps_text_between_angle_brackets_and_parentheses(self):
+        result = extract_keywords("Docker (Kubernetes) si latence < 5 ms et débit > 10")
+        assert {"docker", "kubernetes", "latence", "debit"} <= set(result)
 
     def test_removes_stopwords_english(self):
         result = extract_keywords("the developer with the skills")
@@ -124,3 +137,145 @@ class TestComputeATSScore:
     def test_score_is_integer(self):
         score, _, _ = compute_ats_score(["python", "java"], ["python", "django"])
         assert isinstance(score, int)
+
+
+# The application's example offer (its analyser/_lib/example-offer.ts).
+EXAMPLE_OFFER = """Développeur backend Python, Nantes
+
+Vous concevez nos API avec FastAPI et PostgreSQL, fiabilisez les traitements avec Airflow et déployez sur Kubernetes.
+
+5 ans de Python, Docker, tests automatisés. Kafka apprécié."""
+
+FRONT_OFFER = """Développeur Front-End React — CDI à Lyon
+Au sein de l'équipe, vous développerez des interfaces avec React, TypeScript et Vue.js.
+Concevoir des composants accessibles, participer aux revues de code.
+3 années d'expérience minimum, idéalement en SaaS. La maîtrise de Figma serait un atout.
+Télétravail possible, bureaux à Villeurbanne."""
+
+DATA_OFFER = """Data Analyst (H/F) - Bordeaux ou Toulouse
+Nous recherchons une personne pour analyser les données de vente.
+Vous maîtrisez SQL, Power BI et Excel ; Python est un plus, Tableau souhaité.
+Poste en CDD de 18 mois. Une première expérience de 2 ans est exigée."""
+
+OPS_OFFER = """Ingénieur DevOps à Aix-en-Provence / Marseille
+Vos missions : assurer la disponibilité, automatiser les déploiements avec Terraform et Ansible,
+contribuer à la supervision (Grafana, Prometheus). Linux et AWS requis. Anglais courant apprécié.
+Nous concevons et maintenons une plateforme CI/CD."""
+
+
+@pytest.mark.parametrize(
+    ("offer", "noise", "skills"),
+    [
+        (
+            EXAMPLE_OFFER,
+            {"ans", "apprecie", "concevez", "deployez", "fiabilisez", "nantes"},
+            {"python", "fastapi", "postgresql", "docker", "kubernetes", "airflow", "kafka"},
+        ),
+        (
+            FRONT_OFFER,
+            {"lyon", "villeurbanne", "developperez", "concevoir", "participer", "minimum",
+             "idealement", "atout", "serait", "cdi", "teletravail", "maitrise", "bureaux"},
+            {"react", "typescript", "vue.js", "composants", "accessibles", "code", "saas", "figma"},
+        ),
+        (
+            DATA_OFFER,
+            {"bordeaux", "toulouse", "ans", "maitrisez", "souhaite", "exigee", "cdd", "personne"},
+            {"data", "analyst", "donnees", "sql", "power", "excel", "python", "tableau"},
+        ),
+        (
+            OPS_OFFER,
+            {"aix-en-provence", "marseille", "assurer", "contribuer", "concevons", "maintenons",
+             "requis", "apprecie", "courant"},
+            {"devops", "terraform", "ansible", "grafana", "prometheus", "linux", "aws", "anglais",
+             "supervision", "deploiements"},
+        ),
+    ],
+    ids=["example", "front", "data", "ops"],
+)
+def test_a_french_offer_asks_for_skills_only(offer, noise, skills):
+    keywords = set(extract_keywords(offer))
+    assert not noise & keywords
+    assert skills <= keywords
+
+
+def covered(cv: str, offer: str) -> tuple[list[str], list[str]]:
+    _, found, missing = compute_ats_score(extract_vocabulary(cv), extract_keywords(offer))
+    return found, missing
+
+
+@pytest.mark.parametrize(
+    ("masculine", "feminine"),
+    [
+        ("Développeur", "Développeuse"),
+        ("Vendeurs", "Vendeuses"),
+        ("Rédacteur", "Rédactrice"),
+        ("Acteur", "Actrice"),
+        ("Infirmier", "Infirmière"),
+        ("Technicien", "Technicienne"),
+        ("Ingénieur", "Ingénieure"),
+        ("Consultant", "Consultante"),
+        ("Assistant", "Assistante"),
+    ],
+)
+def test_masculine_and_feminine_cover_each_other(masculine, feminine):
+    assert covered(f"{feminine} depuis 2020", f"{masculine}")[1] == []
+    assert covered(f"{masculine} depuis 2020", f"{feminine}")[1] == []
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "Développeur·euse", "Développeur.euse", "Développeur(se)", "Développeur/euse",
+        "Développeur-se", "Développeur·euse·s", "Développeur / Développeuse", "Développeur (H/F)",
+        "Développeuse (F/H/X)",
+    ],
+)
+def test_inclusive_writing_asks_for_one_job(written):
+    keywords = extract_keywords(f"{written} Python")
+    assert len(keywords) == 2, keywords
+    assert covered("Développeuse Python", f"{written} Python")[1] == []
+    assert covered("Développeur Python", f"{written} Python")[1] == []
+
+
+@pytest.mark.parametrize(
+    "written",
+    ["Rédacteur·rice", "Rédacteur·trice", "Technicien·ne", "Ingénieur.e", "Consultant·e·s", "Infirmier·ère"],
+)
+def test_other_inclusive_endings_leave_no_stray_demand(written):
+    assert len(extract_keywords(written)) == 1
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("carrière", "carrier"), ("portière", "portier"), ("motrice", "moteur"),
+        ("vente", "vent"), ("plante", "plant"), ("glacière", "glacier"),
+    ],
+)
+def test_two_different_words_stay_apart(one, other):
+    assert covered(one, other)[1] != []
+    assert covered(other, one)[1] != []
+
+
+@pytest.mark.parametrize(
+    ("text", "tokens"),
+    [
+        ("asp.net", ["asp.net"]),
+        ("node.js", ["node.js"]),
+        ("ci-cd", ["ci-cd"]),
+        ("client-server", ["client-server"]),
+        ("front-end/e-commerce", ["front-end", "e-commerce"]),
+    ],
+)
+def test_technical_terms_are_left_as_written(text, tokens):
+    assert tokenize(text) == tokens
+
+
+def test_the_demand_keeps_the_spelling_of_the_offer():
+    assert extract_keywords("Développeuse expérimentée, développeur confirmé")[0] == "developpeuse"
+
+
+def test_a_woman_covers_an_offer_written_in_the_masculine():
+    offer = "Développeur backend (H/F) : un rédacteur technique et concepteur d'API Python, FastAPI."
+    cv = "Développeuse backend, rédactrice technique, conceptrice d'API. Python, FastAPI."
+    assert covered(cv, offer)[1] == []

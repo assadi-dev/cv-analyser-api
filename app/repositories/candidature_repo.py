@@ -2,12 +2,14 @@
 
 import uuid
 
-from sqlalchemy import and_, func, select, delete
+from sqlalchemy import and_, case, func, select, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.analyse import Analyse
 from app.models.candidature import Candidature
 from app.models.kanban import Kanban
+from app.repositories.analyse_repo import IS_COMPLETE
 from app.repositories.base import BaseRepository
 
 
@@ -111,7 +113,7 @@ class CandidatureRepository(BaseRepository[Candidature]):
     async def list_board_for_user(
         self,
         user_id: uuid.UUID,
-    ) -> list[tuple[Candidature, str]]:
+    ) -> list[tuple[Candidature, str, int | None]]:
         """
         Returns every candidature of a user with the column it belongs to,
         ordered the way the board renders them.
@@ -125,13 +127,19 @@ class CandidatureRepository(BaseRepository[Candidature]):
         the board entirely.
 
         Returns:
-            Tuples of (candidature, column) sorted by column, then rank.
+            Tuples of (candidature, column, score) sorted by column, then rank.
+            The score is None without a complete analysis.
         """
         effective_status = func.coalesce(Kanban.status, Candidature.status)
 
         result = await self.db.execute(
-            select(Candidature, effective_status.label("board_status"))
+            select(
+                Candidature,
+                effective_status.label("board_status"),
+                case((IS_COMPLETE, Analyse.score_global)).label("score"),
+            )
             .outerjoin(Kanban, Kanban.candidature_id == Candidature.id)
+            .outerjoin(Analyse, Analyse.id == Candidature.analyse_id)
             .where(Candidature.user_id == user_id)
             .order_by(
                 effective_status,
@@ -139,7 +147,7 @@ class CandidatureRepository(BaseRepository[Candidature]):
                 Candidature.created_at.desc(),
             )
         )
-        return [(row[0], row[1]) for row in result.all()]
+        return [(row[0], row[1], row[2]) for row in result.all()]
 
     async def get_by_user_and_id(
         self,
