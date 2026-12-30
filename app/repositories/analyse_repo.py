@@ -4,20 +4,17 @@ import copy
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.analyse import Analyse
+from app.models.analyse import Analyse, AnalyseStatus
 from app.repositories.base import BaseRepository
 
 if TYPE_CHECKING:
     from app.models.candidature import Candidature
 
-# An analysis is inserted before it runs, with every score at 0: one that was
-# interrupted stays that way, and is not a result.
-IS_COMPLETE = func.greatest(
-    Analyse.score_global, Analyse.score_ats, Analyse.score_competences, Analyse.score_experience
-) > 0
+# One that is running, or was stopped on the way, is not a result.
+IS_COMPLETE = Analyse.status == AnalyseStatus.COMPLETED
 
 
 class AnalyseRepository(BaseRepository[Analyse]):
@@ -43,6 +40,8 @@ class AnalyseRepository(BaseRepository[Analyse]):
         keywords_missing: list[str] | None = None,
         recommandations: list[dict] | None = None,
         conversation_id: uuid.UUID | None = None,
+        analyse_id: uuid.UUID | None = None,
+        status: str = AnalyseStatus.RUNNING,
     ) -> Analyse:
         """
         Creates an analysis row.
@@ -52,9 +51,12 @@ class AnalyseRepository(BaseRepository[Analyse]):
         candidature is done afterwards, by setting candidatures.analyse_id.
 
         Scores default to 0 so the row can be inserted before the pipeline
-        runs, then filled in with update_results().
+        runs, then filled in with update_results(). `analyse_id` is the one the
+        client chose, to follow or stop the analysis; without it, one is made.
         """
         return await self.create(
+            **({"id": analyse_id} if analyse_id else {}),
+            status=status,
             user_id=user_id,
             cv_id=cv_id,
             job_description=job_description,
@@ -100,6 +102,26 @@ class AnalyseRepository(BaseRepository[Analyse]):
             keywords_missing=copy.deepcopy(source.keywords_missing),
             recommandations=copy.deepcopy(source.recommandations),
             conversation_id=conversation_id,
+            status=source.status,
+        )
+
+    async def cancel(self, analyse_id: uuid.UUID) -> None:
+        """Marks as canceled an analysis that was still running. Does not commit."""
+        await self.db.execute(
+            update(Analyse)
+            .where(Analyse.id == analyse_id, Analyse.status == AnalyseStatus.RUNNING)
+            .values(status=AnalyseStatus.CANCELED)
+        )
+
+    async def cancel_leftovers(self) -> None:
+        """
+        Marks every running analysis as canceled. For the start of the API: a
+        server that stopped left them so, and nothing runs them any more.
+        """
+        await self.db.execute(
+            update(Analyse)
+            .where(Analyse.status == AnalyseStatus.RUNNING)
+            .values(status=AnalyseStatus.CANCELED)
         )
 
     async def update_results(
@@ -122,6 +144,7 @@ class AnalyseRepository(BaseRepository[Analyse]):
         analyse.keywords_found = final_state.get("keywords_found", [])
         analyse.keywords_missing = final_state.get("keywords_missing", [])
         analyse.recommandations = final_state.get("recommandations", [])
+        analyse.status = AnalyseStatus.COMPLETED
 
         await self.db.flush()
         await self.db.refresh(analyse)

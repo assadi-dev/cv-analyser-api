@@ -36,7 +36,7 @@ async def candidature(db_session, test_user):
         ai_api_key_encrypted=ProviderService.encrypt_api_key("k"),
     ))
     earlier = await AnalyseRepository(db_session).create_analyse(
-        user_id=test_user.id, job_description=OFFER, score_global=78
+        user_id=test_user.id, job_description=OFFER, score_global=78, status="completed"
     )
     row = Candidature(
         user_id=test_user.id, company_name="Lumeo", job_title="Dev", analyse_id=earlier.id

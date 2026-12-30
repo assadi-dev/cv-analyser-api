@@ -18,7 +18,7 @@ async def add(db, user, name="Belvo", **fields):
 
 
 async def add_analysis(db, user, score: int):
-    analyse = Analyse(user_id=user.id, job_description="Offre", score_global=score, score_ats=score)
+    analyse = Analyse(user_id=user.id, job_description="Offre", score_global=score, score_ats=score, status="completed" if score else "canceled")
     db.add(analyse)
     await db.flush()
     return analyse

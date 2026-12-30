@@ -20,15 +20,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.dependencies import get_current_user_id
 from app.core.exceptions import (
+    ConflictError,
     CVTextUnreadableError,
     InternalError,
     NotFoundError,
     UnprocessableError,
 )
 from app.core.logging import get_logger
+from app.models.analyse import AnalyseStatus
 from app.repositories.analyse_repo import AnalyseRepository
 from app.repositories.candidature_repo import CandidatureRepository
-from app.schemas.analyse import AnalyseRequest, AnalyseResponse
+from app.schemas.analyse import AnalyseRequest, AnalyseResponse, AnalyseStopResponse
+from app.services import run_registry
 
 logger = get_logger(__name__)
 router = APIRouter(prefix="/analyses", tags=["Analyses"])
@@ -58,7 +61,7 @@ async def get_analyse(
 # end-of-stream marker is what lets the consumer drain everything already
 # queued: polling Task.done() instead would stop the loop while the last
 # events are still sitting in the queue.
-_STREAM_END = object()
+_STREAM_END = run_registry.END
 
 
 async def analyse_temporary_task(
@@ -87,6 +90,7 @@ async def analyse_temporary_task(
                 request=AnalyseRequest(
                     candidature_id=candidature.id,
                     cv_id=cv_id,
+                    analyse_id=request.analyse_id,
                     cv_text=request.cv_text,
                     job_description=request.job_description,
                 ),
@@ -95,6 +99,12 @@ async def analyse_temporary_task(
             # ensure_ascii=False : sinon json.dumps échappe les accents des
             # recommandations en séquences \uXXXX dans les frames SSE.
             await queue.put(f"data: {json.dumps(event, ensure_ascii=False)}\n\n")
+    except asyncio.CancelledError:
+        # The session is left as the cancellation found it: nothing of it may be
+        # committed once the response ends.
+        if db is not None:
+            await db.rollback()
+        raise
     except Exception as exc:
         logger.error(
             "SSE stream error",
@@ -132,6 +142,10 @@ async def stream_analyse_temporary(
         uuid.UUID | None,
         Form(description="Candidature to attach the analysis to — omit for a standalone one"),
     ] = None,
+    analyse_id: Annotated[
+        uuid.UUID | None,
+        Form(description="Id to give the analysis, chosen by the client to follow or stop it"),
+    ] = None,
     user_id: str = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
@@ -147,6 +161,10 @@ async def stream_analyse_temporary(
 
     `candidature_id` is optional. When given, the user must own that
     candidature, and the resulting analysis is attached to it.
+
+    `analyse_id` is optional: a UUID of the client's making, which the analysis
+    takes as its own id and `POST /{analyse_id}/stop` expects. One already
+    taken is refused (409). A stopped analysis ends with a "cancelled" event.
     """
     if cv_file is None and cv_id is None:
         raise UnprocessableError(detail="Send a CV file, or the id of one of your CVs.")
@@ -162,6 +180,12 @@ async def stream_analyse_temporary(
             raise NotFoundError(
                 resource="Candidature", resource_id=str(candidature_id)
             )
+
+    if analyse_id is not None and (
+        run_registry.is_running(user_id, analyse_id)
+        or await AnalyseRepository(db).get_by_id(analyse_id) is not None
+    ):
+        raise ConflictError(detail="An analysis already has this id.")
 
     cv_service = CVService(db)
     if cv_file is not None:
@@ -189,22 +213,19 @@ async def stream_analyse_temporary(
 
 
     async def event_generator() -> AsyncGenerator[str, None]:
-        queue = asyncio.Queue()
-        analyse_task = None
         try:
             analyse_request = AnalyseRequestTemporary(
                 cv_text=cv_text,
                 job_description=job_description,
+                analyse_id=analyse_id,
             )
-            analyse_task = asyncio.create_task(
-                analyse_temporary_task(
+
+            def produce(queue: asyncio.Queue):
+                return analyse_temporary_task(
                     queue, db, uuid.UUID(user_id), analyse_request, candidature, stored_cv_id
                 )
-            )
-            while True:
-                frame = await queue.get()
-                if frame is _STREAM_END:
-                    break
+
+            async for frame in run_registry.follow(user_id, analyse_id, produce):
                 yield frame
         except asyncio.CancelledError:
             logger.info("Client déconnecté")
@@ -220,13 +241,6 @@ async def stream_analyse_temporary(
                 "error_code": "ANALYSIS_FAILED",
             }
             yield f"data: {json.dumps(error_event)}\n\n"
-        finally:
-           if analyse_task:
-                analyse_task.cancel()
-                try:
-                    await analyse_task
-                except asyncio.CancelledError:
-                    pass
 
     return StreamingResponse(
         event_generator(),
@@ -237,3 +251,27 @@ async def stream_analyse_temporary(
             "X-Accel-Buffering": "no",  # Disable Nginx buffering
         },
     )
+
+
+@router.post(
+    "/{analyse_id}/stop",
+    response_model=AnalyseStopResponse,
+    summary="Stop an analysis in progress",
+)
+async def stop_analyse(
+    analyse_id: uuid.UUID,
+    user_id: str = Depends(get_current_user_id),
+    db: AsyncSession = Depends(get_db),
+) -> AnalyseStopResponse:
+    """
+    Stops the analysis this user started with this id, wherever it is. The call
+    to the AI service is dropped and the stream ends with a "cancelled" event.
+
+    `cancelled` is False when it is too late: the result is kept, or being kept.
+    A stop that comes before its analysis is remembered for a short while.
+    """
+    analyse = await AnalyseRepository(db).get_by_user_and_id(uuid.UUID(user_id), analyse_id)
+    is_over = analyse is not None and analyse.status == AnalyseStatus.COMPLETED
+    if is_over or not run_registry.stop(user_id, analyse_id):
+        return AnalyseStopResponse(cancelled=False)
+    return AnalyseStopResponse(cancelled=True, message=run_registry.CANCELLED_MESSAGE)

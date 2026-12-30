@@ -8,22 +8,25 @@ from app.schemas.analyse import AnalyseRequestTemporary
 from app.core.config import settings
 from app.repositories.preference_repo import PreferenceRepository
 from app.models import Preference
+import asyncio
 import uuid
 from collections.abc import AsyncGenerator
 from typing import Any
 
 from cryptography.fernet import InvalidToken
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.graph import RESULTS, analyse_graph, pick
 from app.core.exceptions import AIProviderError
 from app.core.logging import get_logger
 from app.core.tracing import INTERRUPTED, OK, captures_content, start_trace
-from app.models.analyse import Analyse
+from app.models.analyse import Analyse, AnalyseStatus
 from app.models.candidature import Candidature
 from app.repositories.analyse_repo import AnalyseRepository
 from app.repositories.user_repo import UserRepository
 from app.schemas.analyse import AnalyseRequest
+from app.services import run_registry
 from app.services.provider_service import ProviderService
 from app.services.reasoning_service import ReasoningService
 from app.services.token_usage_service import TokenUsageTracker
@@ -82,6 +85,7 @@ class AnalyseService:
             cv_id=request.cv_id,
             job_description=request.job_description,
             candidature=candidature,
+            analyse_id=request.analyse_id,
         ):
             yield event
 
@@ -113,6 +117,7 @@ class AnalyseService:
             cv_text=request.cv_text,
             cv_id=cv_id,
             job_description=request.job_description,
+            analyse_id=request.analyse_id,
         ):
             yield event
 
@@ -138,13 +143,14 @@ class AnalyseService:
         job_description: str,
         cv_id: uuid.UUID | None = None,
         candidature: Candidature | None = None,
+        analyse_id: uuid.UUID | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """
         Runs the pipeline and records its outcome, for both kinds of analysis.
 
         When the AI service cannot be used, nothing is kept: the last event is an
         "error" saying why and at which step, and the candidature stays on the
-        analysis it had.
+        analysis it had. An analysis interrupted on the way is kept as canceled.
         """
         preference = await PreferenceRepository(self.db).get_by_user_id(user_id)
         try:
@@ -172,106 +178,132 @@ class AnalyseService:
             cv_text=cv_text,
             ai_provider=preference.ai_provider,
             ai_model=preference.ai_model,
-        )
-        await self.db.commit()
-        analyse_id = str(analyse.id)
-
-        initial_state = {
-            "analyse_id": analyse_id,
-            "cv_text": cv_text,
-            "job_text": job_description,
-            "provider": preference.ai_provider,
-            "model": preference.ai_model,
-            "api_key": api_key,
-            "base_url": preference.ai_base_url or "",
-            "language": preference.preferred_language,
-            "recommendation_detail": preference.recommendation_detail,
-            "job_keywords": [],
-            "cv_keywords": [],
-            "score_ats": 0,
-            "score_competences": 0,
-            "score_experience": 0,
-            "score_global": 0,
-            "keywords_found": [],
-            "keywords_missing": [],
-            "recommandations": [],
-            "stream_events": [],
-            "error": None,
-            "failed_step": None,
-        }
-
-        logger.info(
-            "Analysis pipeline started",
-            extra={
-                "user_id": str(user_id),
-                "analyse_id": analyse_id,
-                "candidature_id": str(candidature.id) if candidature else None,
-                "provider": preference.ai_provider,
-                "model": preference.ai_model,
-            },
-        )
-
-        final_state: dict[str, Any] = {}
-        yielded_event_count = 0
-        # Sums the tokens of every LLM call in the graph (scoring, recommendations).
-        usage = TokenUsageTracker()
-        trace = start_trace(
-            "analyze-cv",
-            key=analyse_id,
-            provider=preference.ai_provider,
-            model=preference.ai_model,
-            input={"cv_text": cv_text, "job_text": job_description},
-        )
-        initial_state["trace"] = trace
-        initial_state["reasoning"] = await self._shows_thinking(preference)
-
-        try:
-            async for step_output in analyse_graph.astream(initial_state, config=usage.config):
-                for updates in step_output.values():
-                    # Each node accumulates all previous events + its own new ones.
-                    # Slice from where we left off to yield only the new ones.
-                    all_events: list[dict] = updates.get("stream_events", [])
-                    for event in all_events[yielded_event_count:]:
-                        yield {**event, "analyse_id": analyse_id}
-                    yielded_event_count = max(yielded_event_count, len(all_events))
-                    final_state.update(updates)
-            trace.end(final_state.get("error") or OK, answer=pick(final_state, RESULTS))
-        finally:
-            # Only if nothing closed it: the client left, or a node raised.
-            trace.end(INTERRUPTED)
-
-        usage.log(
-            logger,
-            "analysis",
-            provider=preference.ai_provider,
-            model=preference.ai_model,
             analyse_id=analyse_id,
         )
+        row_id = analyse.id
+        analyse_id = str(row_id)
 
-        if final_state.get("error"):
-            # Only the empty row created above: there is no result to keep.
-            await analyse_repo.delete(analyse)
+        try:
             await self.db.commit()
-            yield _provider_error(
-                final_state["error"], preference.ai_provider, final_state.get("failed_step")
-            )
-            return
 
-        await analyse_repo.update_results(analyse, final_state=final_state)
-        # The association is carried by the candidature, in that direction only.
-        # It replaces the analysis the candidature pointed at, now that there is
-        # one to replace it with.
-        if candidature is not None:
-            await analyse_repo.attach_to_candidature(analyse, candidature)
-        await self.db.commit()
-
-        logger.info(
-            "Analysis completed and persisted",
-            extra={
+            initial_state = {
                 "analyse_id": analyse_id,
-                "score_global": analyse.score_global,
-                "score_ats": analyse.score_ats,
-            },
-        )
+                "cv_text": cv_text,
+                "job_text": job_description,
+                "provider": preference.ai_provider,
+                "model": preference.ai_model,
+                "api_key": api_key,
+                "base_url": preference.ai_base_url or "",
+                "language": preference.preferred_language,
+                "recommendation_detail": preference.recommendation_detail,
+                "job_keywords": [],
+                "cv_keywords": [],
+                "score_ats": 0,
+                "score_competences": 0,
+                "score_experience": 0,
+                "score_global": 0,
+                "keywords_found": [],
+                "keywords_missing": [],
+                "recommandations": [],
+                "stream_events": [],
+                "error": None,
+                "failed_step": None,
+            }
 
-        yield {"type": "done", "analyse_id": analyse_id}
+            logger.info(
+                "Analysis pipeline started",
+                extra={
+                    "user_id": str(user_id),
+                    "analyse_id": analyse_id,
+                    "candidature_id": str(candidature.id) if candidature else None,
+                    "provider": preference.ai_provider,
+                    "model": preference.ai_model,
+                },
+            )
+
+            final_state: dict[str, Any] = {}
+            yielded_event_count = 0
+            # Sums the tokens of every LLM call in the graph (scoring, recommendations).
+            usage = TokenUsageTracker()
+            trace = start_trace(
+                "analyze-cv",
+                key=analyse_id,
+                provider=preference.ai_provider,
+                model=preference.ai_model,
+                input={"cv_text": cv_text, "job_text": job_description},
+            )
+            initial_state["trace"] = trace
+            initial_state["reasoning"] = await self._shows_thinking(preference)
+
+            try:
+                async for step_output in analyse_graph.astream(initial_state, config=usage.config):
+                    for updates in step_output.values():
+                        # Each node accumulates all previous events + its own new ones.
+                        # Slice from where we left off to yield only the new ones.
+                        all_events: list[dict] = updates.get("stream_events", [])
+                        for event in all_events[yielded_event_count:]:
+                            yield {**event, "analyse_id": analyse_id}
+                        yielded_event_count = max(yielded_event_count, len(all_events))
+                        final_state.update(updates)
+                trace.end(final_state.get("error") or OK, answer=pick(final_state, RESULTS))
+            finally:
+                # Only if nothing closed it: the client left, or a node raised.
+                trace.end(INTERRUPTED)
+
+            usage.log(
+                logger,
+                "analysis",
+                provider=preference.ai_provider,
+                model=preference.ai_model,
+                analyse_id=analyse_id,
+            )
+
+            # From here the outcome is being recorded: too late to stop.
+            run_registry.seal_current()
+
+            if final_state.get("error"):
+                # Only the empty row created above: there is no result to keep.
+                await analyse_repo.delete(analyse)
+                await self.db.commit()
+                yield _provider_error(
+                    final_state["error"], preference.ai_provider, final_state.get("failed_step")
+                )
+                return
+
+            await analyse_repo.update_results(analyse, final_state=final_state)
+            # The association is carried by the candidature, in that direction only.
+            # It replaces the analysis the candidature pointed at, now that there is
+            # one to replace it with.
+            if candidature is not None:
+                await analyse_repo.attach_to_candidature(analyse, candidature)
+            await self.db.commit()
+
+            logger.info(
+                "Analysis completed and persisted",
+                extra={
+                    "analyse_id": analyse_id,
+                    "score_global": analyse.score_global,
+                    "score_ats": analyse.score_ats,
+                },
+            )
+
+            yield {"type": "done", "analyse_id": analyse_id}
+        except asyncio.CancelledError:
+            # Stopped by the user, or nobody is listening any more.
+            await self.db.rollback()
+            await analyse_repo.cancel(row_id)
+            await self.db.commit()
+            raise
+        except Exception:
+            # A failure keeps nothing, and must not leave a row "running".
+            try:
+                await self.db.rollback()
+                await self.db.execute(
+                    delete(Analyse).where(
+                        Analyse.id == row_id, Analyse.status == AnalyseStatus.RUNNING
+                    )
+                )
+                await self.db.commit()
+            except Exception as cleanup_error:
+                logger.error("Failed analysis left behind", exc_info=cleanup_error)
+            raise
