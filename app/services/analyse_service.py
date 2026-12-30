@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.graph import RESULTS, analyse_graph, pick
 from app.core.exceptions import AIProviderError
 from app.core.logging import get_logger
-from app.core.tracing import INTERRUPTED, OK, captures_content, start_trace
+from app.core.tracing import OK, captures_content, start_trace
 from app.models.analyse import Analyse, AnalyseStatus
 from app.models.candidature import Candidature
 from app.repositories.analyse_repo import AnalyseRepository
@@ -233,9 +233,9 @@ class AnalyseService:
                 input={"cv_text": cv_text, "job_text": job_description},
             )
             initial_state["trace"] = trace
-            initial_state["reasoning"] = await self._shows_thinking(preference)
 
             try:
+                initial_state["reasoning"] = await self._shows_thinking(preference)
                 async for step_output in analyse_graph.astream(initial_state, config=usage.config):
                     for updates in step_output.values():
                         # Each node accumulates all previous events + its own new ones.
@@ -247,8 +247,8 @@ class AnalyseService:
                         final_state.update(updates)
                 trace.end(final_state.get("error") or OK, answer=pick(final_state, RESULTS))
             finally:
-                # Only if nothing closed it: the client left, or a node raised.
-                trace.end(INTERRUPTED)
+                # Only if nothing closed it: stopped, the client left, or a node raised.
+                trace.end(run_registry.interruption())
 
             usage.log(
                 logger,

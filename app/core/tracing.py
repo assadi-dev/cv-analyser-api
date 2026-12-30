@@ -31,9 +31,11 @@ logger = get_logger(__name__)
 
 OK = "ok"
 INTERRUPTED = "interrupted"
+# Stopped by its user: not a failure, and not a connection lost either.
+CANCELED = "canceled"
 FAILED = "failed"
 # What calls for a look without the service being down.
-_WARNINGS = frozenset({UNUSABLE_ANSWER, INTERRUPTED})
+_WARNINGS = frozenset({UNUSABLE_ANSWER, INTERRUPTED, CANCELED})
 
 # How long a send may take, in the library's own thread, and the stop of the API.
 _SEND_TIMEOUT_SECONDS = 5

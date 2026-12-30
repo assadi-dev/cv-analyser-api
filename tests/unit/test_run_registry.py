@@ -87,3 +87,26 @@ async def test_a_lost_connection_cancels_the_work_and_waits_for_it():
 
     assert work.tidied
     assert work.cancellations == 1
+
+
+@pytest.mark.parametrize(("by_its_user", "outcome"), [(True, "canceled"), (False, "interrupted")])
+async def test_the_work_knows_why_it_was_cut(by_its_user, outcome):
+    run_id, seen = uuid.uuid4(), []
+
+    async def work(queue):
+        await queue.put("first")
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            seen.append(run_registry.interruption())
+            raise
+
+    frames = run_registry.follow(USER, run_id, work)
+    await anext(frames)
+    if by_its_user:
+        run_registry.stop(USER, run_id)
+        await anext(frames)
+    else:
+        await frames.aclose()
+
+    assert seen == [outcome]

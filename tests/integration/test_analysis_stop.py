@@ -17,6 +17,8 @@ from app.models.preference import Preference
 from app.repositories.analyse_repo import AnalyseRepository
 from app.services import analyse_service, run_registry
 from app.services.cv_service import CVService
+from app.services.provider_service import ProviderService
+from tests.tracing_support import close_tracing, open_tracing
 
 OFFER = "Développeur backend Python — FastAPI, Docker."
 PROGRESS = {"type": "progress", "step": "ats", "progress": 35, "data": {}}
@@ -200,3 +202,37 @@ async def test_those_left_running_are_canceled(db_session, test_user):
 
     kept = await statuses(db_session)
     assert (kept[ids[0]], kept[ids[1]]) == ("canceled", "completed")
+
+
+async def test_a_stop_shows_in_langfuse_as_canceled_at_every_level(api, monkeypatch):
+    """The real graph, stopped while the model is asked for the scores."""
+    asked = asyncio.Event()
+
+    class Model:
+        async def ainvoke(self, messages, config=None):
+            asked.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(ProviderService, "get_llm", lambda **kwargs: Model())
+    sent = open_tracing(monkeypatch)
+    try:
+        chosen = uuid.uuid4()
+        stream = asyncio.create_task(analyse(api, chosen))
+        await asyncio.wait_for(asked.wait(), timeout=2)
+        await stop(api, chosen)
+        await asyncio.wait_for(stream, timeout=2)
+
+        ended = {
+            span.name: (
+                json.loads(span.attributes["langfuse.observation.metadata.outcome"]),
+                span.attributes.get("langfuse.observation.level"),
+            )
+            for span in sent.spans()
+        }
+    finally:
+        close_tracing()
+
+    assert ended["analyze-cv"] == ended["generate-scores"] == ("canceled", "WARNING")
+    # The trace, the step under way and its call to the model; the earlier steps are done.
+    assert sum(outcome == "canceled" for outcome, _ in ended.values()) == 3
+    assert {outcome for outcome, _ in ended.values()} == {"ok", "canceled"}

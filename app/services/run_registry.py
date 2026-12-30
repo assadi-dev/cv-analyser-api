@@ -19,6 +19,7 @@ from typing import Any
 import anyio
 
 from app.core.logging import get_logger
+from app.core.tracing import CANCELED, INTERRUPTED
 
 logger = get_logger(__name__)
 
@@ -112,6 +113,12 @@ def seal_current() -> None:
     """Called by the work itself, once it starts saving its result."""
     if run := _current.get():
         run.seal()
+
+
+def interruption() -> str:
+    """How to trace work cut short: its user stopped it, or nobody was listening any more."""
+    run = _current.get()
+    return CANCELED if run and run.is_stopped else INTERRUPTED
 
 
 def _frame(event: dict[str, Any]) -> str:

@@ -5,6 +5,7 @@ Defines the StateGraph with 4 sequential nodes:
   parse_documents → compute_ats → compute_score → generate_recommendations
 """
 
+import asyncio
 import inspect
 from collections.abc import Callable
 
@@ -17,6 +18,7 @@ from app.agents.nodes.scorer import compute_score_node
 from app.agents.state import AnalyseState
 from app.core.logging import get_logger
 from app.core.tracing import FAILED, NO_TRACE, OK
+from app.services import run_registry
 
 logger = get_logger(__name__)
 
@@ -52,6 +54,9 @@ def _step(
             step = state.get("trace", NO_TRACE).step(name, input=pick(state, reads))
             try:
                 result = await node({**state, "trace": step})
+            except asyncio.CancelledError:
+                step.end(run_registry.interruption())
+                raise
             except BaseException:
                 step.end(FAILED)
                 raise
