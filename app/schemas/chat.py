@@ -19,6 +19,13 @@ from app.schemas.common import AppBaseModel, IDSchema, TimestampSchema
 # ---------------------------------------------------------------------------
 
 
+class ChatStopResponse(AppBaseModel):
+    """Outcome of a request to stop an answer."""
+
+    cancelled: bool
+    message: str | None = None
+
+
 class ChatStreamRequest(AppBaseModel):
     """
     Body of the streaming chat endpoint.
@@ -49,6 +56,10 @@ class ChatStreamRequest(AppBaseModel):
     )
 
     question: str = Field(..., min_length=1, max_length=4000, description="Question from user")
+    message_id: uuid.UUID | None = Field(
+        default=None,
+        description="Id to give the answer, chosen by the client to stop it",
+    )
 
     # --- Analysis context, first message only --------------------------------
     cv_text: str | None = Field(default=None, description="CV text the assistant reasons on")
@@ -101,6 +112,9 @@ class ChatMessageResponse(IDSchema):
     output_tokens: int = 0
     reasoning_tokens: int = 0
     is_partial: bool
+    # The user stopped the answer: set on what was received of it, or on the
+    # question when nothing was.
+    is_cancelled: bool = False
     created_at: datetime
 
 

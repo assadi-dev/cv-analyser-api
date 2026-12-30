@@ -1,7 +1,7 @@
 """
-The analyses being produced, so that their user can stop one.
+The analyses and chat answers being produced, so that their user can stop one.
 
-A client names its run with an id of its own, the one the analysis takes: it
+A client names its run with an id of its own, the one the result takes: it
 sends it with the request, and gives it back to stop. The work runs in a task
 apart from the response, which can then be cancelled wherever it is.
 
@@ -13,7 +13,7 @@ import asyncio
 import contextvars
 import json
 import uuid
-from collections.abc import AsyncGenerator, Callable, Coroutine
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from typing import Any
 
 import anyio
@@ -35,7 +35,7 @@ RunKey = tuple[str, uuid.UUID]
 
 
 class Run:
-    """One analysis, from its request to its last event."""
+    """One analysis or chat answer, from its request to its last event."""
 
     def __init__(self) -> None:
         self.is_stopped = False
@@ -129,12 +129,16 @@ async def follow(
     user_id: str,
     run_id: uuid.UUID | None,
     produce: Callable[[asyncio.Queue[Any]], Coroutine[Any, Any, None]],
+    *,
+    on_stopped: Callable[[], Awaitable[None]] | None = None,
+    cancelled_event: dict[str, Any] | None = None,
 ) -> AsyncGenerator[str, None]:
     """
     Runs `produce` in its own task and yields the frames it queues, until END.
 
-    A run its user stops ends with a "cancelled" event, sent once everything is
-    tidied up: the client can ask for something else straight away.
+    A run its user stops ends with a "cancelled" event, which carries
+    `cancelled_event`. It is sent once everything is tidied up and `on_stopped`
+    has run: the client can ask for something else straight away.
     """
     key = (user_id, run_id) if run_id is not None else None
     run = (_runs.get(key) if key else None) or Run()
@@ -162,9 +166,14 @@ async def follow(
             await asyncio.wait({task})
             if not task.cancelled() and (error := task.exception()):
                 logger.error("Run failed", exc_info=error, extra={"user_id": user_id})
+            if run.is_stopped and on_stopped is not None:
+                try:
+                    await on_stopped()
+                except Exception as exc:
+                    logger.error("Stop not recorded", exc_info=exc, extra={"user_id": user_id})
         run.seal()
         if key:
             _forget_later(key, run)
 
     if run.is_stopped:
-        yield _frame({"type": "cancelled", "message": CANCELLED_MESSAGE})
+        yield _frame({**(cancelled_event or {}), "type": "cancelled", "message": CANCELLED_MESSAGE})
