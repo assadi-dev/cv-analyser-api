@@ -53,13 +53,13 @@ class CVService:
 
         try:
             # A storage that is down raises on its own: the CV is not at fault.
-            content = await get_storage().read(CVFactory.get_storage_key(cv))
+            content = await get_storage().read(cv.file.key)
         except FileNotFoundError:
             logger.warning("CV file is missing", extra={"cv_id": str(cv_id)})
             text = None
         else:
             text = await self.cv_upload_service.try_extract_text(
-                content, cv.extension, CVFactory.get_storage_key(cv)
+                content, cv.file.extension, cv.file.key
             )
         if not text:
             raise CVTextUnreadableError(
@@ -80,7 +80,7 @@ class CVService:
         """
         cv = await self._owned_cv(user_id, cv_id)
         try:
-            return cv, await get_storage().read(CVFactory.get_storage_key(cv))
+            return cv, await get_storage().read(cv.file.key)
         except FileNotFoundError:
             raise NotFoundError(resource="CV", resource_id=str(cv_id)) from None
 
@@ -90,14 +90,14 @@ class CVService:
         """
         cv = CVFactory.create_from_upload_result_to_model(user_id, input)
         # Read now: a failed commit or refresh can leave the object unreadable.
-        owner, path, key = cv.user_id, cv.key, CVFactory.get_storage_key(cv)
+        owner, key = cv.user_id, cv.file.key
         try:
             cv.is_default = await self.cv_repo.get_default_for_user(cv.user_id) is None
             await self.cv_repo.create_cv(cv)
         except Exception:
             # No row, no file: nothing would ever delete it. But the failure may
             # come after the commit, and then the file is the one of a saved CV.
-            if await self._is_not_saved(owner, path):
+            if await self._is_not_saved(owner, key):
                 await self._remove_files(get_storage().delete(key), user_id=user_id)
             raise
         return cv

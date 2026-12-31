@@ -34,6 +34,7 @@ from app.models import (
     Contact,
     EmailVerification,
     FavoriteJobBoard,
+    File,
     Goal,
     JobBoard,
     Kanban,
@@ -43,6 +44,7 @@ from app.models import (
 )
 from app.schemas.auth import RemoveUserRequest
 from app.services.auth_service import AuthService
+from tests.factories import a_cv
 
 
 @pytest.fixture
@@ -93,10 +95,10 @@ async def populate(session, user: User, upload_root: Path) -> dict[str, list[Pat
         path = cv_folder / key
         path.write_bytes(b"%PDF-1.4 fake")
         files.append(path)
-        cv = CV(
-            user_id=user.id,
-            name=f"cv-{index}.pdf",
-            key=f"{settings.cv_dir}/{key}",
+        cv = a_cv(
+            user.id,
+            f"cv-{index}.pdf",
+            key=f"{user.id}/{settings.cv_dir}/{key}",
             extracted_text="Jane Doe — développeuse",
         )
         session.add(cv)
@@ -172,6 +174,7 @@ async def rows_of(session, user_id: uuid.UUID) -> dict[str, int]:
         "users": await count(session, User, User.id == user_id),
         "preferences": await count(session, Preference, Preference.user_id == user_id),
         "cvs": await count(session, CV, CV.user_id == user_id),
+        "files": await count(session, File, File.user_id == user_id),
         "analyses": await count(session, Analyse, Analyse.user_id == user_id),
         "chat_conversations": await count(
             session, ChatConversation, ChatConversation.user_id == user_id
@@ -224,6 +227,7 @@ class TestRemoveUser:
             "users": 0,
             "preferences": 0,
             "cvs": 0,
+            "files": 0,
             "analyses": 0,
             "chat_conversations": 0,
             "chat_messages": 0,
@@ -330,6 +334,7 @@ def test_every_table_is_covered():
         "users",
         "preferences",
         "cvs",
+        "files",
         "analyses",
         "chat_conversations",
         "chat_messages",

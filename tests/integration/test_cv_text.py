@@ -22,6 +22,7 @@ from app.models.cv import CV
 from app.models.user import User
 from app.repositories.cv_repo import CVRepository
 from app.services.cv_service import CVService
+from tests.factories import a_cv
 
 CV_TEXT = "Jean Dupont, développeur Python, FastAPI, PostgreSQL."
 
@@ -105,11 +106,7 @@ class TestTextKeptAtUpload:
 
 class TestResolveText:
     async def test_uses_the_stored_text_without_reading_the_file(self, db_session, test_user):
-        cv = CV(
-            user_id=test_user.id, name="cv.pdf", file_size_kb=1, extension=".pdf",
-            key="cv/does-not-exist", mime_type="application/pdf", is_default=False,
-            extracted_text=CV_TEXT,
-        )
+        cv = a_cv(test_user.id, is_default=False, extracted_text=CV_TEXT)
         db_session.add(cv)
         await db_session.flush()
 
@@ -133,10 +130,7 @@ class TestResolveText:
         assert (await stored_cv(db_session, cv.id)).extracted_text == CV_TEXT
 
     async def test_refuses_a_cv_with_no_text_and_no_readable_file(self, db_session, test_user):
-        cv = CV(
-            user_id=test_user.id, name="gone.pdf", file_size_kb=1, extension=".pdf",
-            key="cv/gone", mime_type="application/pdf", is_default=False,
-        )
+        cv = a_cv(test_user.id, "gone.pdf", is_default=False)
         db_session.add(cv)
         await db_session.flush()
 
@@ -150,11 +144,7 @@ class TestResolveText:
         assert caught.value.context == {"cv_id": str(cv.id)}
 
     async def test_refuses_someone_elses_cv(self, db_session, test_user, other_user):
-        foreign = CV(
-            user_id=other_user.id, name="theirs.pdf", file_size_kb=1, extension=".pdf",
-            key="cv/theirs", mime_type="application/pdf", is_default=False,
-            extracted_text=CV_TEXT,
-        )
+        foreign = a_cv(other_user.id, "theirs.pdf", is_default=False, extracted_text=CV_TEXT)
         db_session.add(foreign)
         await db_session.flush()
 

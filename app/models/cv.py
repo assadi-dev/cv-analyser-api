@@ -3,7 +3,7 @@
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -12,6 +12,7 @@ from app.models.base import BaseModel
 if TYPE_CHECKING:
     from app.models.analyse import Analyse
     from app.models.candidature import Candidature
+    from app.models.file import File
     from app.models.user import User
 
 
@@ -31,23 +32,17 @@ class CV(BaseModel):
     )
 
     # -------------------------------------------------------------------------
-    # File metadata
+    # The file
     # -------------------------------------------------------------------------
     name: Mapped[str] = mapped_column(
         String(255), nullable=False, comment="Display name of the CV file"
     )
-
-    file_size_kb: Mapped[int] = mapped_column(
-        Integer, nullable=False, default=0
-    )
-    extension: Mapped[str] = mapped_column(
-        String(10), nullable=False, default=".pdf"
-    )
-    key: Mapped[str] = mapped_column(
-        String(255), nullable=False, comment="Key to access the file"
-    )
-    mime_type: Mapped[str] = mapped_column(
-        String(100), nullable=False, default="application/pdf"
+    # One file, one CV.
+    file_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("files.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
     )
     is_default: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False,
@@ -66,12 +61,29 @@ class CV(BaseModel):
     # Relationships
     # -------------------------------------------------------------------------
     user: Mapped["User"] = relationship("User", back_populates="cvs")
+    # Always loaded: a CV is never shown without its file, and goes with it.
+    file: Mapped["File"] = relationship(
+        "File", lazy="joined", innerjoin=True, cascade="all, delete-orphan", single_parent=True
+    )
     candidatures: Mapped[list["Candidature"]] = relationship(
         "Candidature", back_populates="cv"
     )
     analyses: Mapped[list["Analyse"]] = relationship(
         "Analyse", back_populates="cv"
     )
+
+    # What the API says of the file, under the names it has always used.
+    @property
+    def key(self) -> str:
+        return self.file.key
+
+    @property
+    def mime_type(self) -> str:
+        return self.file.mime_type
+
+    @property
+    def file_size_kb(self) -> int:
+        return self.file.size // 1024
 
     def __repr__(self) -> str:
         return f"<CV id={self.id} name={self.name}>"

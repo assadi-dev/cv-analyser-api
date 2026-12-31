@@ -1,7 +1,7 @@
 
 from app.schemas.cv_upload import CVUploadResult
 from app.models.cv import CV
-from app.services.storage.keys import user_key
+from app.models.file import File
 import uuid
 
 
@@ -14,33 +14,21 @@ class CVFactory:
         """
         Create a CV model from an upload result.
         """
+        owner = uuid.UUID(user_id)
         return CV(
-            user_id=uuid.UUID(user_id),
+            user_id=owner,
             name=input.filename,
-            extension=input.extension,
-            mime_type=input.mime_type,
-            file_size_kb=input.file_size_kb,
-            key=input.key,
             is_default=False,
             extracted_text=input.extracted_text,
+            file=File(
+                user_id=owner,
+                original_name=input.filename,
+                size=input.size,
+                mime_type=input.mime_type,
+                extension=input.extension,
+                key=input.key,
+            ),
         )
-
-    @staticmethod
-    def create_from_dict_to_model(data: dict) -> CV:
-        """
-        Create a CV model from a dictionary.
-        """
-        return CV(
-            user_id=uuid.UUID(data["user_id"]),
-            name=data["name"],
-            extension=data["extension"],
-            mime_type=data["mime_type"],
-            file_size_kb=data["file_size_kb"],
-            key=data["key"],
-            is_default=data["is_default"],
-
-        )
-
 
     @staticmethod
     def update_request_to_model(cv: CV, inputs: dict) -> CV:
@@ -49,8 +37,3 @@ class CVFactory:
             if hasattr(cv, key):
                 setattr(cv, key, value)
         return cv
-
-    @staticmethod
-    def get_storage_key(cv: CV) -> str:
-        """Where the file of a CV is in the storage."""
-        return user_key(cv.user_id, cv.key)

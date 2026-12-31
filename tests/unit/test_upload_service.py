@@ -12,9 +12,9 @@ from starlette.datastructures import Headers
 
 from app.core.config import settings
 from app.core.exceptions import FileTooLargeError, UnsupportedFileTypeError
+from app.core.storage_keys import FILE_KEY, user_folder
 from app.services import cv_upload_services
 from app.services.storage import get_storage
-from app.services.storage.keys import user_folder
 from app.services.upload_servive import UploadRules, UploadService
 
 PHOTOS = UploadRules(folder="photos", extensions=(".png",), max_bytes=10)
@@ -38,8 +38,9 @@ def upload_dir(tmp_path: Path, monkeypatch) -> Path:
 async def test_a_file_goes_to_the_folder_of_its_kind(upload_dir):
     stored = await UploadService(PHOTOS).store(photo(), "u1")
 
-    assert stored.path == f"photos/{stored.name}" and stored.name.endswith(".png")
-    assert stored.key == f"u1/{stored.path}"
+    assert stored.name.endswith(".png")
+    assert stored.key == f"u1/photos/{stored.name}"
+    assert stored.key == FILE_KEY.format(user_id="u1", folder="photos", filename=stored.name)
     assert (upload_dir / stored.key).read_bytes() == b"pixels"
 
 

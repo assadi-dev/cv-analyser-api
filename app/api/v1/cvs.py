@@ -5,7 +5,6 @@ CVs router — upload and manage user resumes.
 from app.schemas.cv import CVExtractResponse
 from app.schemas.cv import CVUpdateRequest
 import uuid
-from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, UploadFile
@@ -67,7 +66,7 @@ async def read_cv_file(
 ) -> Response:
     """A PDF opens in the page; anything else is offered as a download."""
     cv, content = await CVService(db).get_file(uuid.UUID(user_id), cv_id)
-    suffix = Path(cv.key).suffix.lower()
+    suffix = cv.file.extension
     # The user can rename a CV: the file keeps the extension that opens it.
     name = cv.name if cv.name.lower().endswith(suffix) else f"{cv.name}{suffix}"
     disposition = "inline" if suffix == ".pdf" else "attachment"

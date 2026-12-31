@@ -7,12 +7,11 @@ from fastapi import UploadFile
 
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.factory.cv_factory import CVFactory
+from app.core.storage_keys import user_folder
 from app.models.cv import CV
 from app.schemas.cv_upload import CVUploadResult
 from app.services.extract_text_service import ExtractTextService
 from app.services.storage import get_storage
-from app.services.storage.keys import user_folder
 from app.services.upload_servive import UploadRules, UploadService
 
 logger = get_logger(__name__)
@@ -54,8 +53,8 @@ class CVUploadService:
             filename=file.filename,
             extension=stored.extension,
             mime_type=stored.mime_type,
-            file_size_kb=stored.size // 1024,
-            key=stored.path,
+            size=stored.size,
+            key=stored.key,
             # Read once, here, and kept with the CV: analyses then start from the
             # text instead of parsing the file every time.
             extracted_text=await self.try_extract_text(
@@ -90,9 +89,8 @@ class CVUploadService:
 
     async def unlink_cv_file(self, cv: CV) -> None:
         """Unlink a CV file."""
-        key = CVFactory.get_storage_key(cv)
-        await get_storage().delete(key)
-        logger.info("CV file unlinked", extra={"cv_id": str(cv.id), "key": key})
+        await get_storage().delete(cv.file.key)
+        logger.info("CV file unlinked", extra={"cv_id": str(cv.id), "key": cv.file.key})
 
     async def unlink_all_cv_files(self, user_id: str) -> None:
         """Unlink all CV files for a user."""
