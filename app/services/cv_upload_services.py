@@ -1,5 +1,6 @@
 import asyncio
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import UploadFile
@@ -15,6 +16,10 @@ from app.services.storage.keys import user_folder
 from app.services.upload_servive import UploadRules, UploadService
 
 logger = get_logger(__name__)
+
+# PyMuPDF does not support several threads: the files are parsed one at a time, on
+# a thread of their own.
+_parser = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cv-parser")
 
 
 def _extract(content: bytes, extension: str) -> str:
@@ -60,7 +65,9 @@ class CVUploadService:
 
     async def extract_text(self, content: bytes, extension: str) -> str:
         # Parsing (OCR included) is blocking work: keep it off the event loop.
-        return await asyncio.to_thread(_extract, content, extension)
+        return await asyncio.get_running_loop().run_in_executor(
+            _parser, _extract, content, extension
+        )
 
     async def try_extract_text(self, content: bytes, extension: str, key: str) -> str | None:
         """

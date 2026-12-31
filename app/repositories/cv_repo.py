@@ -22,6 +22,13 @@ class CVRepository(BaseRepository[CV]):
         return model
         
 
+    async def has_key(self, user_id: uuid.UUID, key: str) -> bool:
+        """Whether one of the user's CVs holds this file."""
+        result = await self.db.execute(
+            select(CV.id).where(and_(CV.user_id == user_id, CV.key == key))
+        )
+        return result.first() is not None
+
     async def list_for_user(self, user_id: uuid.UUID) -> list[CV]:
         """Returns all CVs for a user, ordered by default first, then by date."""
         result = await self.db.execute(

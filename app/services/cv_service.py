@@ -89,16 +89,31 @@ class CVService:
         Create a new CV for a user: the default one when they have none.
         """
         cv = CVFactory.create_from_upload_result_to_model(user_id, input)
+        # Read now: a failed commit or refresh can leave the object unreadable.
+        owner, path, key = cv.user_id, cv.key, CVFactory.get_storage_key(cv)
         try:
             cv.is_default = await self.cv_repo.get_default_for_user(cv.user_id) is None
             await self.cv_repo.create_cv(cv)
         except Exception:
-            # No row, no file: nothing would ever delete it.
-            await self._remove_files(
-                self.cv_upload_service.unlink_cv_file(cv), user_id=user_id
-            )
+            # No row, no file: nothing would ever delete it. But the failure may
+            # come after the commit, and then the file is the one of a saved CV.
+            if await self._is_not_saved(owner, path):
+                await self._remove_files(get_storage().delete(key), user_id=user_id)
             raise
         return cv
+
+    async def _is_not_saved(self, user_id: uuid.UUID, key: str) -> bool:
+        """True only when the database says so: in doubt, the file is kept."""
+        try:
+            await self.db.rollback()
+            return not await self.cv_repo.has_key(user_id, key)
+        except Exception as exc:
+            logger.warning(
+                "CV file kept: the database cannot say if the CV was saved",
+                exc_info=exc,
+                extra={"user_id": str(user_id), "key": key},
+            )
+            return False
 
     async def _owned_cv(self, user_id: uuid.UUID, cv_id: uuid.UUID) -> CV:
         """One of the user's CVs. Raises NotFoundError for anybody else's."""

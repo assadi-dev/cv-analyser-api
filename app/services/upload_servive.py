@@ -1,5 +1,6 @@
 """Checks an uploaded file and keeps it: the same for any kind of file."""
 
+import mimetypes
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -27,7 +28,7 @@ class StoredFile:
     path: str  # inside the user's folder, what the database keeps: "<folder>/<uuid>.pdf"
     key: str  # in the storage: "<user id>/<folder>/<uuid>.pdf"
     extension: str
-    mime_type: str | None
+    mime_type: str
     size: int
     content: bytes
 
@@ -57,13 +58,17 @@ class UploadService:
         path = f"{self.rules.folder}/{name}"
         key = user_key(user_id, path)
         content = await file.read()
-        await get_storage().save(key, content, file.content_type or "application/octet-stream")
+        # The client may send no type: the name then says it.
+        mime_type = (
+            file.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        )
+        await get_storage().save(key, content, mime_type)
         return StoredFile(
             name=name,
             path=path,
             key=key,
             extension=extension,
-            mime_type=file.content_type,
+            mime_type=mime_type,
             size=file.size,
             content=content,
         )
