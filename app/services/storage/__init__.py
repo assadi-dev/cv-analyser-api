@@ -11,12 +11,13 @@ __all__ = ["FileStorage", "LocalStorage", "S3Storage", "get_storage"]
 
 
 def get_storage() -> FileStorage:
+    disk = LocalStorage(Path(settings.upload_dir))
     if not settings.s3_bucket:
-        return LocalStorage(Path(settings.upload_dir))
+        return disk
     client = s3_client(
         settings.s3_endpoint,
         settings.s3_region,
         settings.s3_access_key,
         settings.s3_secret_key.get_secret_value(),
     )
-    return S3Storage(client, settings.s3_bucket)
+    return S3Storage(client, settings.s3_bucket, leftovers=disk)

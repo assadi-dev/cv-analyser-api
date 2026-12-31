@@ -16,6 +16,7 @@ from app.models.user import User
 from app.repositories.cv_repo import CVRepository
 from app.services.auth_service import AuthService
 from app.services.cv_service import CVService
+from app.services.storage import LocalStorage
 from app.services.storage.s3 import s3_client
 from scripts.move_cvs_to_storage import move
 from tests.integration.test_cv_upload_endpoint import PDF, pdf_upload
@@ -140,3 +141,66 @@ async def test_the_cvs_on_disk_are_copied_once_and_stay(db_session, test_user, b
     assert any(key.startswith(f"{test_user.id}/cv/") for key in keys(bucket))
     response = await read_cv_file(cv.id, user_id=str(test_user.id), db=db_session)
     assert response.body == PDF
+
+
+async def upload_on_disk_then_move(db, user: User, monkeypatch):
+    """A CV from before the bucket: copied there, its file still on disk."""
+    monkeypatch.setattr(settings, "s3_bucket", "")
+    cv = await upload(db, user)
+    monkeypatch.setattr(settings, "s3_bucket", BUCKET)
+    await move(db)
+    return cv
+
+
+def on_disk(folder) -> list[str]:
+    return [path.relative_to(folder).as_posix() for path in folder.rglob("*.pdf")]
+
+
+@pytest.mark.parametrize("removal", ["one", "all", "account"])
+async def test_a_deletion_takes_the_copy_left_on_disk(
+    removal, db_session, test_user, other_user, bucket, tmp_path, monkeypatch
+):
+    cv = await upload_on_disk_then_move(db_session, test_user, monkeypatch)
+    await upload_on_disk_then_move(db_session, other_user, monkeypatch)
+
+    if removal == "one":
+        await delete_cv(cv.id, user_id=str(test_user.id), db=db_session)
+    elif removal == "all":
+        await remove_all_cvs(user_id=str(test_user.id), db=db_session)
+    else:
+        await AuthService(db_session).remove_user(str(test_user.id))
+
+    for left in (on_disk(tmp_path), keys(bucket)):
+        assert [key.split("/")[0] for key in left] == [str(other_user.id)]
+
+
+async def test_the_copy_on_disk_goes_even_with_the_bucket_down(
+    db_session, test_user, bucket, tmp_path, monkeypatch
+):
+    cv = await upload_on_disk_then_move(db_session, test_user, monkeypatch)
+    monkeypatch.setattr(settings, "s3_bucket", "gone")
+
+    await delete_cv(cv.id, user_id=str(test_user.id), db=db_session)
+
+    assert on_disk(tmp_path) == []
+
+
+async def test_a_cv_deleted_while_being_copied_does_not_come_back(
+    db_session, test_user, bucket, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(settings, "s3_bucket", "")
+    cv = await upload(db_session, test_user)
+    monkeypatch.setattr(settings, "s3_bucket", BUCKET)
+    read = LocalStorage.read
+
+    async def read_then_deleted(storage, key):
+        content = await read(storage, key)
+        await delete_cv(cv.id, user_id=str(test_user.id), db=db_session)
+        return content
+
+    monkeypatch.setattr(LocalStorage, "read", read_then_deleted)
+
+    counts = await move(db_session)
+
+    assert counts["deleted"] == 1 and counts["failed"] == 0
+    assert keys(bucket) == [] and on_disk(tmp_path) == []

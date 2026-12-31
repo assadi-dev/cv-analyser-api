@@ -93,3 +93,12 @@ def test_a_half_filled_setup_is_refused(missing):
     values = {"s3_bucket": "b", "s3_access_key": "a", "s3_secret_key": "s", missing: ""}
     with pytest.raises(ValueError, match="go together"):
         Settings(**values)
+
+
+@pytest.mark.parametrize("name, value", [("s3_region", "not a region"), ("s3_endpoint", "http://a b")])
+def test_a_setting_boto_refuses_is_a_storage_error(monkeypatch, name, value):
+    monkeypatch.setattr(settings, "s3_bucket", BUCKET)
+    monkeypatch.setattr(settings, name, value)
+
+    with pytest.raises(StorageError):
+        get_storage()

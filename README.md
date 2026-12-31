@@ -205,6 +205,8 @@ python -m scripts.move_cvs_to_storage   # uv run python -m ... on your machine
 
 It checks each copy, removes nothing from the disk and can be run again. It exits with an error when a file is missing or could not be copied.
 
+The files left on disk are no longer read. While `UPLOAD_DIR` is still there, deleting a CV or an account deletes them too. Once the bucket is checked and backed up, delete the folder or its volume: it still holds a copy of every CV.
+
 ## Version
 
 The version is declared in `pyproject.toml` only; `/health` and the API docs return it.

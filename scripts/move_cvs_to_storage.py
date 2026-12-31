@@ -3,11 +3,12 @@ Copies the CVs from UPLOAD_DIR into the S3 bucket. Nothing is removed from the d
 
 Usage, from the root of the API: python -m scripts.move_cvs_to_storage
 Run it with the S3 settings in place. It can be run again: what is already there
-is left as it is.
+is left as it is. The API can stay up: a CV deleted meanwhile is not copied back.
 """
 
 import asyncio
 import sys
+import uuid
 from pathlib import Path
 
 from sqlalchemy import select
@@ -40,10 +41,14 @@ async def copy(key: str, content_type: str, disk: FileStorage, bucket: FileStora
     return "copied"
 
 
+async def still_there(db: AsyncSession, cv_id: uuid.UUID) -> bool:
+    return await db.scalar(select(CV.id).where(CV.id == cv_id)) is not None
+
+
 async def move(db: AsyncSession) -> dict[str, int]:
     disk, bucket = LocalStorage(Path(settings.upload_dir)), get_storage()
     await bucket.check()
-    counts = {"copied": 0, "already there": 0, "missing": 0, "failed": 0}
+    counts = {"copied": 0, "already there": 0, "missing": 0, "failed": 0, "deleted": 0}
     for cv in (await db.execute(select(CV).order_by(CV.created_at))).scalars():
         key = CVFactory.get_storage_key(cv)
         try:
@@ -51,6 +56,15 @@ async def move(db: AsyncSession) -> dict[str, int]:
         except Exception as exc:
             outcome = "failed"
             print(f"failed: {key}: {exc}")
+        # Asked after the copy: a deletion made before this took the file while it was
+        # being copied, one made after it will take the object too.
+        if not await still_there(db, cv.id):
+            try:
+                await bucket.delete(key)
+                outcome = "deleted"
+            except Exception as exc:
+                outcome = "failed"
+                print(f"failed, to remove from the bucket: {key}: {exc}")
         if outcome == "missing":
             print(f"missing: {key}")
         counts[outcome] += 1

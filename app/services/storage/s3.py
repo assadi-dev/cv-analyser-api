@@ -12,6 +12,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from app.core.exceptions import StorageError
 from app.core.logging import get_logger
 from app.services.storage.base import require_folder
+from app.services.storage.local import LocalStorage
 
 logger = get_logger(__name__)
 
@@ -21,26 +22,36 @@ Result = TypeVar("Result")
 @lru_cache(maxsize=4)
 def s3_client(endpoint: str, region: str, access_key: str, secret_key: str) -> Any:
     """One client per setup: it is thread-safe, and slow to build."""
-    return boto3.session.Session().client(
-        "s3",
-        endpoint_url=endpoint or None,
-        region_name=region,
-        aws_access_key_id=access_key,
-        aws_secret_access_key=secret_key,
-        config=Config(
-            connect_timeout=5,
-            read_timeout=30,
-            retries={"total_max_attempts": 3, "mode": "standard"},
-            # A self-hosted server has no "<bucket>.<host>" name: the bucket goes in the path.
-            s3={"addressing_style": "path" if endpoint else "auto"},
-        ),
-    )
+    try:
+        return boto3.session.Session().client(
+            "s3",
+            endpoint_url=endpoint or None,
+            region_name=region,
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+            config=Config(
+                connect_timeout=5,
+                read_timeout=30,
+                retries={"total_max_attempts": 3, "mode": "standard"},
+                # A self-hosted server has no "<bucket>.<host>" name: the bucket goes in the path.
+                s3={"addressing_style": "path" if endpoint else "auto"},
+            ),
+        )
+    except (BotoCoreError, ValueError) as exc:
+        # A region or an address boto3 refuses.
+        logger.error("S3 settings refused", exc_info=exc)
+        raise StorageError() from exc
 
 
 class S3Storage:
-    def __init__(self, client: Any, bucket: str) -> None:
+    def __init__(self, client: Any, bucket: str, leftovers: LocalStorage | None = None) -> None:
+        """
+        `leftovers` is the disk the files were on before the bucket. Nothing is read
+        from it or written to it, but what is deleted is deleted there too.
+        """
         self.client = client
         self.bucket = bucket
+        self.leftovers = leftovers
 
     async def save(self, key: str, content: bytes, content_type: str) -> None:
         # No ACL: the object is as private as the bucket.
@@ -56,11 +67,20 @@ class S3Storage:
         )
 
     async def delete(self, key: str) -> None:
-        await self._run(lambda: self.client.delete_object(Bucket=self.bucket, Key=key))
+        try:
+            await self._run(lambda: self.client.delete_object(Bucket=self.bucket, Key=key))
+        finally:
+            # Even when the bucket fails.
+            if self.leftovers:
+                await self.leftovers.delete(key)
 
     async def delete_prefix(self, prefix: str) -> None:
         require_folder(prefix)
-        await self._run(lambda: self._delete_all(prefix))
+        try:
+            await self._run(lambda: self._delete_all(prefix))
+        finally:
+            if self.leftovers:
+                await self.leftovers.delete_prefix(prefix)
 
     async def check(self) -> None:
         await self._run(lambda: self.client.list_objects_v2(Bucket=self.bucket, MaxKeys=1))
