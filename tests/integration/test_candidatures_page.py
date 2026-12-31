@@ -83,7 +83,7 @@ class TestCvFile:
     async def test_the_owner_reads_it(self, db_session, test_user):
         cv = await upload_cv(file=pdf_upload("Mon CV été.pdf"), user_id=str(test_user.id), db=db_session)
         response = await read_cv_file(cv.id, user_id=str(test_user.id), db=db_session)
-        assert open(response.path, "rb").read() == PDF
+        assert response.body == PDF
         assert response.media_type == "application/pdf"
         assert response.headers["content-disposition"].startswith("inline")
         assert response.headers["x-content-type-options"] == "nosniff"

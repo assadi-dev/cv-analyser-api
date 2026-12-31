@@ -57,7 +57,7 @@ async def api(db_session, test_user, monkeypatch):
     await db_session.flush()
     user_id = str(test_user.id)
 
-    async def read_cv(self, file, user_id):
+    async def read_cv(self, file):
         return "Développeur Python"
 
     async def session():

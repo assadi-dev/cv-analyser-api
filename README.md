@@ -182,10 +182,28 @@ In Dokploy: branch `main`, build type **Dockerfile**, path `docker/Dockerfile`, 
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SECURITY`, `MAIL_FROM` | The mail server. Without it, no e-mail leaves |
 | `GOOGLE_CLIENT_ID` | Same value as in the web app |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional, to follow the AI calls. A key with **Full access** |
+| `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_ENDPOINT`, `S3_REGION` | Where the CVs are kept, see [Files](#files). Without them, on the disk |
 | `FORWARDED_ALLOW_IPS` | The subnet of the reverse proxy, so that the address of the visitor is read from it: `docker network inspect dokploy-network` gives it |
 
-- **Mount a volume on `/app/uploads`.** The CVs are there, and are lost at each deployment without it. The container runs as user 10001: files copied into the volume by hand must belong to it (`chown -R 10001:10001`).
+- **Without a bucket, mount a volume on `/app/uploads`.** The CVs are there, and are lost at each deployment without it. The container runs as user 10001: files copied into the volume by hand must belong to it (`chown -R 10001:10001`).
 - `ENVIRONMENT=production` is already set in the image.
+
+## Files
+
+The CVs are kept in `UPLOAD_DIR`, or in an S3-compatible bucket when `S3_BUCKET` is set. Both use the same names, `<user id>/cv/<file>`. Only the API reads them: the bucket stays private, and the server needs no public address.
+
+- Create the bucket first. Leave **versioning off**: with it, a deleted CV stays in the bucket.
+- `S3_ENDPOINT` is the address of a self-hosted server, such as [RustFS](https://rustfs.com). Leave it empty for Amazon S3, and set `S3_REGION`.
+- The API logs a warning at startup when it cannot use the bucket.
+- Back the bucket up: the database keeps the text of the CVs, not the files.
+
+To move the CVs already on disk, set the S3 variables then run, from the root of the API (in the container: `/app`):
+
+```bash
+python -m scripts.move_cvs_to_storage   # uv run python -m ... on your machine
+```
+
+It checks each copy, removes nothing from the disk and can be run again. It exits with an error when a file is missing or could not be copied.
 
 ## Version
 

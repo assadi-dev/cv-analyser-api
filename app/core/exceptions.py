@@ -96,6 +96,15 @@ class UnsupportedFileTypeError(AppError):
     error_code = "UNSUPPORTED_FILE_TYPE"
 
 
+class StorageError(AppError):
+    """The file storage could not be reached, or refused the request."""
+    status_code = 503
+    error_code = "STORAGE_UNAVAILABLE"
+
+    def __init__(self) -> None:
+        super().__init__(detail="The file storage is unavailable")
+
+
 # ---------------------------------------------------------------------------
 # 401 — Unauthorized
 # ---------------------------------------------------------------------------

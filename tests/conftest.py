@@ -42,6 +42,10 @@ os.environ["WEB_APP_URL"] = "http://localhost:3000"
 os.environ["LANGFUSE_PUBLIC_KEY"] = ""
 os.environ["LANGFUSE_SECRET_KEY"] = ""
 os.environ["LANGFUSE_CAPTURE_CONTENT"] = "false"
+# Nor to a real bucket: the files stay in the test folders.
+for _name in ("S3_BUCKET", "S3_ENDPOINT", "S3_ACCESS_KEY", "S3_SECRET_KEY"):
+    os.environ[_name] = ""
+os.environ["S3_REGION"] = "us-east-1"
 os.environ.setdefault("SECRET_KEY", "test-secret-key-minimum-32-characters-long-for-testing")
 os.environ.setdefault("ENVIRONMENT", "development")
 

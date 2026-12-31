@@ -69,7 +69,7 @@ class _FakeCVService:
     resolved: list[tuple] = []
     extracted = 0
 
-    async def extract_cv_text(self, cv_file, user_id) -> str:
+    async def extract_cv_text(self, cv_file) -> str:
         type(self).extracted += 1
         return self.text
 
@@ -367,7 +367,7 @@ class TestUnreadableCv:
         assert fake_service.calls == []
 
     async def test_a_file_that_cannot_be_parsed(self, fake_service, monkeypatch):
-        async def broken(self, cv_file, user_id):
+        async def broken(self, cv_file):
             raise InternalError(detail="parser exploded")
 
         monkeypatch.setattr(_FakeCVService, "extract_cv_text", broken)

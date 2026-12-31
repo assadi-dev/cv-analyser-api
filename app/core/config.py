@@ -145,6 +145,13 @@ class Settings(BaseSettings):
     # The application announces this same limit (MAX_CV_SIZE_MB in src/lib/cv-file.ts).
     max_cv_size_mb: int = Field(default=5, ge=1, le=50)
     cv_dir: str = Field(default="cv")
+    # An S3-compatible bucket (RustFS, AWS...). Empty: the files stay in UPLOAD_DIR.
+    s3_bucket: str = Field(default="")
+    # Address of the server. Empty: Amazon S3.
+    s3_endpoint: str = Field(default="", pattern=r"^(https?://[^/]+/?)?$")
+    s3_region: str = Field(default="us-east-1")
+    s3_access_key: str = Field(default="")
+    s3_secret_key: SecretStr = Field(default=SecretStr(""))
 
     # -------------------------------------------------------------------------
     # Allowed CV extensions
@@ -198,6 +205,14 @@ class Settings(BaseSettings):
             raise ValueError("SMTP_SECURITY=none would send the SMTP password in clear")
         if self.environment != "development" and not self.web_app_url.startswith("https://"):
             raise ValueError("WEB_APP_URL must be the https address of the web app")
+        return self
+
+    @model_validator(mode="after")
+    def validate_storage(self) -> Self:
+        """A half-filled setup would quietly keep the files on disk."""
+        filled = [self.s3_bucket, self.s3_access_key, self.s3_secret_key.get_secret_value()]
+        if any(filled) and not all(filled):
+            raise ValueError("S3_BUCKET, S3_ACCESS_KEY and S3_SECRET_KEY go together")
         return self
 
     @model_validator(mode="after")
