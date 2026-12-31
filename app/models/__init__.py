@@ -12,6 +12,7 @@ from app.models.chat_conversation import ChatConversation
 from app.models.chat_message import ChatMessage
 from app.models.contact import Contact
 from app.models.cv import CV
+from app.models.file import File
 from app.models.goal import Goal
 from app.models.job_board import FavoriteJobBoard, JobBoard
 from app.models.kanban import Kanban
@@ -24,6 +25,7 @@ __all__ = [
     "User",
     "Preference",
     "CV",
+    "File",
     "Candidature",
     "Contact",
     "Analyse",

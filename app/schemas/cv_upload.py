@@ -11,8 +11,8 @@ class CVUploadResult(AppBaseModel):
     filename: str = Field(..., description="CV filename")
     extension: str = Field(..., description="CV extension")
     mime_type: str = Field(..., description="CV mime type")
-    file_size_kb: int = Field(..., description="CV file size in KB")
-    key: str = Field(..., description="CV key")
+    size: int = Field(..., description="CV file size in bytes")
+    key: str = Field(..., description="Path of the file in the storage")
     extracted_text: str | None = Field(
         default=None,
         description="Text read from the file — None when it could not be read",

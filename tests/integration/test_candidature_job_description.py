@@ -24,6 +24,7 @@ from app.schemas.candidature import (
     ContactCreate,
 )
 from app.services.candidature_services import CandidatureService
+from tests.factories import a_cv
 
 OFFER = "Développeur IA agentique — Python, LangChain, FastAPI."
 
@@ -141,15 +142,7 @@ async def read_detail(db_session, user, candidature_id) -> CandidatureDetail:
 
 
 async def make_cv(db_session, owner: User) -> CV:
-    cv = CV(
-        user_id=owner.id,
-        name="cv.pdf",
-        file_size_kb=10,
-        extension="pdf",
-        key=f"test-{uuid.uuid4()}",
-        mime_type="application/pdf",
-        is_default=False,
-    )
+    cv = a_cv(owner.id, is_default=False)
     db_session.add(cv)
     await db_session.flush()
     return cv

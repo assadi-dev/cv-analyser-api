@@ -9,8 +9,8 @@ from pathlib import Path
 from fastapi import UploadFile
 
 from app.core.exceptions import FileTooLargeError, UnsupportedFileTypeError
+from app.core.storage_keys import file_key
 from app.services.storage import get_storage
-from app.services.storage.keys import user_key
 
 
 @dataclass(frozen=True)
@@ -25,8 +25,7 @@ class UploadRules:
 @dataclass(frozen=True)
 class StoredFile:
     name: str  # "<uuid>.pdf"
-    path: str  # inside the user's folder, what the database keeps: "<folder>/<uuid>.pdf"
-    key: str  # in the storage: "<user id>/<folder>/<uuid>.pdf"
+    key: str  # where it is in the storage, what the database keeps
     extension: str
     mime_type: str
     size: int
@@ -55,8 +54,7 @@ class UploadService:
         """Keeps the file under a name of our own: the one sent never reaches the storage."""
         extension = self.check(file)
         name = f"{uuid.uuid4().hex}{extension}"
-        path = f"{self.rules.folder}/{name}"
-        key = user_key(user_id, path)
+        key = file_key(user_id, self.rules.folder, name)
         content = await file.read()
         # The client may send no type: the name then says it.
         mime_type = (
@@ -65,7 +63,6 @@ class UploadService:
         await get_storage().save(key, content, mime_type)
         return StoredFile(
             name=name,
-            path=path,
             key=key,
             extension=extension,
             mime_type=mime_type,

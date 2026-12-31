@@ -9,12 +9,12 @@ import pytest
 from app.api.v1 import analyses
 from app.api.v1.analyses import analyse_temporary_task, get_analyse
 from app.core.config import settings
-from app.models.cv import CV as CVModel
 from app.models.preference import Preference
 from app.schemas.analyse import AnalyseRequestTemporary
 from app.services import analyse_service
 from app.services.cv_service import CVService
 from app.services.provider_service import ProviderService
+from tests.factories import a_cv
 
 CV_TEXT = "Développeur Python, 3 ans, Django."
 OFFER = "Développeur backend Python — FastAPI, Docker."
@@ -34,7 +34,7 @@ async def stored_cv(db_session, test_user, tmp_path, monkeypatch):
         ai_api_key_encrypted=ProviderService.encrypt_api_key("k"),
     ))
     # Not the default one: the reload must give back this CV, not another.
-    cv = CVModel(user_id=test_user.id, name="cv.pdf", key="cv.pdf", extracted_text=CV_TEXT, is_default=False)
+    cv = a_cv(test_user.id, extracted_text=CV_TEXT, is_default=False)
     db_session.add(cv)
     await db_session.flush()
     return cv

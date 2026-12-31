@@ -119,7 +119,7 @@ class TestProfile:
 async def upload(db, user, name: str) -> CV:
     return await CVService(db).create_cv(
         str(user.id),
-        CVUploadResult(id=name, filename=name, extension=".pdf", mime_type="application/pdf", file_size_kb=1, key=name, file_path=name),
+        CVUploadResult(id=name, filename=name, extension=".pdf", mime_type="application/pdf", size=1024, key=f"{user.id}/cv/{name}"),
     )
 
 

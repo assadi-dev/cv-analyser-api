@@ -8,17 +8,18 @@ import pytest
 from pydantic import ValidationError as PydanticValidationError
 from sqlalchemy import select
 
-from app.schemas.job_board import JobBoardCreate
-from app.services.job_board_service import JobBoardService
 from app.core.dependencies import get_user_zone
 from app.core.exceptions import ValidationError
-from app.models import CV, Analyse, CandidatureStatusEvent, Preference
+from app.models import Analyse, CandidatureStatusEvent, Preference
 from app.schemas.candidature import CandidatureCreate, CandidatureMove, CandidatureUpdate
 from app.schemas.goal import GoalUpdate
+from app.schemas.job_board import JobBoardCreate
 from app.services.candidature_services import CandidatureService
 from app.services.goal_service import GoalService, add_months
+from app.services.job_board_service import JobBoardService
 from app.services.preference_services import PreferenceService
 from app.services.stats_service import StatsService
+from tests.factories import a_cv
 
 PARIS = ZoneInfo("Europe/Paris")
 
@@ -96,7 +97,7 @@ class TestScoresAndSetup:
 
     async def test_the_default_service_is_not_a_choice(self, db_session, test_user):
         db_session.add(Preference(user_id=test_user.id))
-        db_session.add(CV(user_id=test_user.id, name="cv.pdf", key="cv.pdf"))
+        db_session.add(a_cv(test_user.id))
         await db_session.flush()
         service = StatsService(db_session)
         setup = await service.get_setup(test_user.id)

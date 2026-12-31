@@ -190,7 +190,7 @@ In Dokploy: branch `main`, build type **Dockerfile**, path `docker/Dockerfile`, 
 
 ## Files
 
-The CVs are kept in `UPLOAD_DIR`, or in an S3-compatible bucket when `S3_BUCKET` is set. Both use the same names, `<user id>/cv/<file>`. Only the API reads them: the bucket stays private, and the server needs no public address.
+The CVs are kept in `UPLOAD_DIR`, or in an S3-compatible bucket when `S3_BUCKET` is set. Both use the same names, `<user id>/cv/<file>`, defined in `app/core/storage_keys.py`. Each file has its row in `files`, which the table of what it is for, such as `cvs`, points to. Only the API reads them: the bucket stays private, and the server needs no public address.
 
 - Create the bucket first. Leave **versioning off**: with it, a deleted CV stays in the bucket.
 - `S3_ENDPOINT` is the address of a self-hosted server, such as [RustFS](https://rustfs.com). Leave it empty for Amazon S3, and set `S3_REGION`.

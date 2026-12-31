@@ -16,6 +16,7 @@ from app.core.exceptions import (
 )
 from app.core.logging import get_logger
 from app.core.security import hash_password, verify_password
+from app.core.storage_keys import user_folder
 from app.factory.preference_factory import PreferenceFactory
 from app.models.user import User
 from app.repositories.job_board_repo import JobBoardRepository
@@ -24,7 +25,6 @@ from app.schemas.auth import AuthTokens, LoginRequest, RegisterRequest
 from app.services.google_service import GoogleIdentity, read_google_token
 from app.services.session_service import SessionService
 from app.services.storage import get_storage
-from app.services.storage.keys import user_folder
 
 logger = get_logger(__name__)
 
@@ -146,7 +146,7 @@ class AuthService:
         """
         Delete a user account and everything attached to it.
 
-        The ORM cascades on User remove the preferences, CVs, analyses, chat
+        The cascades on User remove the preferences, CVs, analyses, chat
         conversations (and their messages) and candidatures (and their
         contacts and kanban entries). The uploaded files are not in the
         database, so they are removed separately.

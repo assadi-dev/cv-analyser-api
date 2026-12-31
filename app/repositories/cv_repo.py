@@ -6,6 +6,7 @@ from sqlalchemy import and_, select, update,delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.cv import CV
+from app.models.file import File
 from app.repositories.base import BaseRepository
 
 
@@ -25,7 +26,7 @@ class CVRepository(BaseRepository[CV]):
     async def has_key(self, user_id: uuid.UUID, key: str) -> bool:
         """Whether one of the user's CVs holds this file."""
         result = await self.db.execute(
-            select(CV.id).where(and_(CV.user_id == user_id, CV.key == key))
+            select(CV.id).join(CV.file).where(and_(CV.user_id == user_id, File.key == key))
         )
         return result.first() is not None
 
@@ -84,12 +85,11 @@ class CVRepository(BaseRepository[CV]):
 
     async def remove_all_user_cvs(self, user_id: uuid.UUID) -> None:
         """
-        Remove all CVs for a user.
+        Remove all CVs for a user, and the rows of their files.
         """
+        # Deleting a file deletes its CV (ON DELETE CASCADE): the other files stay.
         await self.db.execute(
-            delete(CV).where(CV.user_id == user_id)
+            delete(File).where(File.id.in_(select(CV.file_id).where(CV.user_id == user_id)))
         )
         await self.db.flush()
         await self.db.commit()
-            
-     
