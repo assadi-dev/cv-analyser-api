@@ -21,10 +21,11 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
-# Tables owned by better-auth on the Next.js side. They live in the same
-# database but are not part of Base.metadata, so autogenerate sees them as
-# "removed" and proposes dropping them — which would destroy every login.
-EXTERNAL_TABLES = {"user", "session", "account", "verification"}
+# Tables owned by the Next.js side: those of better-auth, and api_sessions. They
+# live in the same database but are not part of Base.metadata, so autogenerate
+# sees them as "removed" and proposes dropping them — which would destroy every
+# login.
+EXTERNAL_TABLES = {"user", "session", "account", "verification", "api_sessions"}
 
 
 def include_object(object_, name, type_, reflected, compare_to) -> bool:
