@@ -1,36 +1,69 @@
+"""Checks an uploaded file and keeps it: the same for any kind of file."""
+
 import uuid
+from collections.abc import Collection
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import UploadFile
 
-from app.core.config import settings
 from app.core.exceptions import FileTooLargeError, UnsupportedFileTypeError
+from app.services.storage import get_storage
+from app.services.storage.keys import user_key
+
+
+@dataclass(frozen=True)
+class UploadRules:
+    """What one kind of file accepts, and the folder it goes to."""
+
+    folder: str
+    extensions: Collection[str]
+    max_bytes: int
+
+
+@dataclass(frozen=True)
+class StoredFile:
+    name: str  # "<uuid>.pdf"
+    path: str  # inside the user's folder, what the database keeps: "<folder>/<uuid>.pdf"
+    key: str  # in the storage: "<user id>/<folder>/<uuid>.pdf"
+    extension: str
+    mime_type: str | None
+    size: int
+    content: bytes
 
 
 class UploadService:
-    """Checks an uploaded file, and names it."""
+    def __init__(self, rules: UploadRules) -> None:
+        self.rules = rules
 
-    def get_file_extension(self, file: UploadFile) -> str:
-        return Path(file.filename or "").suffix.lower()
-
-    def validate_file_extension(self, extension: str) -> None:
-        if extension not in settings.allowed_cv_extensions:
-            allowed = ", ".join(settings.allowed_cv_extensions)
+    def check(self, file: UploadFile) -> str:
+        """The extension of a file that the rules accept."""
+        extension = Path(file.filename or "").suffix.lower()
+        if extension not in self.rules.extensions:
+            allowed = ", ".join(sorted(self.rules.extensions))
             raise UnsupportedFileTypeError(
                 detail=f"Invalid file extension: {extension}. Allowed: {allowed}"
             )
-
-    def validate_file_size(self, file: UploadFile) -> None:
-        if file.size > settings.max_cv_size_bytes:
+        if file.size > self.rules.max_bytes:
             raise FileTooLargeError(
-                detail=f"File too large: {file.size}. Allowed: {settings.max_cv_size_bytes}"
+                detail=f"File too large: {file.size}. Allowed: {self.rules.max_bytes}"
             )
+        return extension
 
-    def generate_file_key(self, file: UploadFile) -> str:
-        return f"{uuid.uuid4().hex}{self.get_file_extension(file)}"
-
-    def get_file_size(self, file: UploadFile) -> int:
-        return file.size
-
-    def get_file_mime_type(self, file: UploadFile) -> str:
-        return file.content_type
+    async def store(self, file: UploadFile, user_id: str) -> StoredFile:
+        """Keeps the file under a name of our own: the one sent never reaches the storage."""
+        extension = self.check(file)
+        name = f"{uuid.uuid4().hex}{extension}"
+        path = f"{self.rules.folder}/{name}"
+        key = user_key(user_id, path)
+        content = await file.read()
+        await get_storage().save(key, content, file.content_type or "application/octet-stream")
+        return StoredFile(
+            name=name,
+            path=path,
+            key=key,
+            extension=extension,
+            mime_type=file.content_type,
+            size=file.size,
+            content=content,
+        )

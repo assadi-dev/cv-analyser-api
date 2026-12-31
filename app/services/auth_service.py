@@ -24,6 +24,7 @@ from app.schemas.auth import AuthTokens, LoginRequest, RegisterRequest
 from app.services.google_service import GoogleIdentity, read_google_token
 from app.services.session_service import SessionService
 from app.services.storage import get_storage
+from app.services.storage.keys import user_folder
 
 logger = get_logger(__name__)
 
@@ -177,7 +178,7 @@ class AuthService:
         these files orphaned for good. The failure is logged loudly instead,
         with the folder, so it can be cleaned up by hand.
         """
-        folder = f"{user_id}/"
+        folder = user_folder(user_id)
         try:
             await get_storage().delete_prefix(folder)
         except (OSError, StorageError) as exc:

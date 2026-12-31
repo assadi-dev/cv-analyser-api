@@ -1,6 +1,7 @@
 
 from app.schemas.cv_upload import CVUploadResult
 from app.models.cv import CV
+from app.services.storage.keys import user_key
 import uuid
 
 
@@ -52,4 +53,4 @@ class CVFactory:
     @staticmethod
     def get_storage_key(cv: CV) -> str:
         """Where the file of a CV is in the storage."""
-        return f"{cv.user_id}/{cv.key}"
+        return user_key(cv.user_id, cv.key)

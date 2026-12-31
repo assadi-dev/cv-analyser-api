@@ -111,9 +111,6 @@ async def extract_cv(
     file: UploadFile = File(..., description="PDF, DOCX, or TXT resume file"),
     user_id: str = Depends(get_current_user_id),
 )->CVExtractResponse:
-    cv_upload_service.upload_service.validate_file_extension(
-        cv_upload_service.upload_service.get_file_extension(file)
-    )
     return CVExtractResponse(text=await cv_upload_service.read_upload_text(file))
 
 @router.put(
