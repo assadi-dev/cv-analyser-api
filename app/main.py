@@ -21,6 +21,7 @@ from app.core.dependencies import require_confirmed_email
 from app.core.handlers import register_exception_handlers
 from app.core.logging import get_logger
 from app.repositories.analyse_repo import AnalyseRepository
+from app.services.storage import get_storage
 
 logger = get_logger(__name__)
 
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     Path(settings.upload_dir).mkdir(parents=True, exist_ok=True)
     Path(settings.log_dir).mkdir(parents=True, exist_ok=True)
     await connect_db()
+    await check_storage()
     await cancel_leftover_analyses()
     tracing.start()
     purge = asyncio.create_task(tracing.purge_daily())
@@ -51,6 +53,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     purge.cancel()
     await tracing.stop()
     await disconnect_db()
+
+
+async def check_storage() -> None:
+    """Says at startup that the files cannot be reached. It does not stop the API."""
+    try:
+        await get_storage().check()
+    except Exception as exc:
+        logger.warning("The file storage cannot be used: check the S3 settings", exc_info=exc)
 
 
 async def cancel_leftover_analyses() -> None:

@@ -1,8 +1,7 @@
 
-from pathlib import Path
-from app.core.config import settings
 from app.schemas.cv_upload import CVUploadResult
 from app.models.cv import CV
+from app.services.storage.keys import user_key
 import uuid
 
 
@@ -51,23 +50,7 @@ class CVFactory:
                 setattr(cv, key, value)
         return cv
 
-
-
     @staticmethod
-    def get_absolute_cv_path(cv: CV) -> str:
-        """Get the full path to a CV file."""
-        full_path = Path(settings.upload_dir) / str(cv.user_id) / cv.key
-        return str(full_path)
-
-
-    @staticmethod
-    def get_absolute_cv_user_folder(user_id: str) -> str:
-        """Get the full path to a CV user folder."""
-        full_path = Path(settings.upload_dir) / str(user_id) / settings.cv_dir
-        return str(full_path)
-   
-    @staticmethod
-    def get_absolute_user_folder(user_id: str) -> str:
-        """Get the full path to a CV user folder."""
-        full_path = Path(settings.upload_dir) / str(user_id)
-        return str(full_path)
+    def get_storage_key(cv: CV) -> str:
+        """Where the file of a CV is in the storage."""
+        return user_key(cv.user_id, cv.key)

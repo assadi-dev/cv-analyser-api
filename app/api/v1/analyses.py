@@ -190,7 +190,7 @@ async def stream_analyse_temporary(
     cv_service = CVService(db)
     if cv_file is not None:
         try:
-            cv_text = await cv_service.extract_cv_text(cv_file, user_id)
+            cv_text = await cv_service.extract_cv_text(cv_file)
         except InternalError as exc:
             # A supported file that cannot be parsed (corrupted, protected):
             # the CV is at fault, not the server.

@@ -286,7 +286,7 @@ class TestRemoveUser:
             raise PermissionError(folder_path)
 
         monkeypatch.setattr(
-            "app.services.upload_servive.UploadService.remove_folder_recursively",
+            "app.services.storage.local.LocalStorage.delete_prefix",
             broken,
         )
 

@@ -24,7 +24,7 @@ COPY app ./app
 COPY migrations ./migrations
 COPY scripts ./scripts
 
-# The CVs. Mount a volume here, or they are lost at each deployment.
+# The CVs, without S3_BUCKET: mount a volume here, or they are lost at each deployment.
 RUN useradd --system --uid 10001 app \
     && mkdir -p uploads logs \
     && chown app:app uploads logs

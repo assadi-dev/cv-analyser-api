@@ -2,14 +2,14 @@
 CVs router — upload and manage user resumes.
 """
 
-from app.services.cv_parser_services import CVParserService
 from app.schemas.cv import CVExtractResponse
 from app.schemas.cv import CVUpdateRequest
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -57,23 +57,29 @@ async def list_cvs(
 
 @router.get(
     "/{cv_id}/file",
-    response_class=FileResponse,
+    response_class=Response,
     summary="Read the file of a CV",
 )
 async def read_cv_file(
     cv_id: uuid.UUID,
     user_id: str = Depends(get_current_user_id),
     db: AsyncSession = Depends(get_db),
-) -> FileResponse:
+) -> Response:
     """A PDF opens in the page; anything else is offered as a download."""
-    cv, path = await CVService(db).get_file(uuid.UUID(user_id), cv_id)
-    return FileResponse(
-        path,
-        media_type=MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream"),
-        # The user can rename a CV: the file keeps the extension that opens it.
-        filename=cv.name if cv.name.lower().endswith(path.suffix.lower()) else f"{cv.name}{path.suffix}",
-        content_disposition_type="inline" if path.suffix.lower() == ".pdf" else "attachment",
-        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+    cv, content = await CVService(db).get_file(uuid.UUID(user_id), cv_id)
+    suffix = Path(cv.key).suffix.lower()
+    # The user can rename a CV: the file keeps the extension that opens it.
+    name = cv.name if cv.name.lower().endswith(suffix) else f"{cv.name}{suffix}"
+    disposition = "inline" if suffix == ".pdf" else "attachment"
+    return Response(
+        content,
+        media_type=MEDIA_TYPES.get(suffix, "application/octet-stream"),
+        headers={
+            # RFC 5987: the name may hold accents, quotes or line breaks.
+            "Content-Disposition": f"{disposition}; filename*=utf-8''{quote(name, safe='')}",
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
     )
 
 
@@ -90,11 +96,6 @@ async def upload_cv(
 )->CVResponse:
     cv_service = CVService(db)  
     result = await cv_upload_service.upload_cv(file, user_id)
-    # Read once, here, and kept with the CV: analyses then start from the text
-    # instead of parsing the file every time.
-    result = result.model_copy(
-        update={"extracted_text": await cv_service.extract_stored_text(result.file_path)}
-    )
     cv = await cv_service.create_cv(user_id, result)
     logger.info("CV created", extra={"user_id": user_id, "cv_id": str(cv.id)})
 
@@ -110,11 +111,7 @@ async def extract_cv(
     file: UploadFile = File(..., description="PDF, DOCX, or TXT resume file"),
     user_id: str = Depends(get_current_user_id),
 )->CVExtractResponse:
-    upload_result = await cv_upload_service.upload_cv(file, user_id)
-    text = CVParserService.parse_file(upload_result.file_path)
-    if Path(upload_result.file_path).exists():
-        Path(upload_result.file_path).unlink()
-    return CVExtractResponse(text=text)
+    return CVExtractResponse(text=await cv_upload_service.read_upload_text(file))
 
 @router.put(
     "/{cv_id}",

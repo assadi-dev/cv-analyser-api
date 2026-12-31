@@ -50,6 +50,7 @@ dependencies = [
     "jinja2>=3.1.6",
     "tzdata>=2026.1 ; sys_platform == 'win32'",
     "langfuse>=4",
+    "boto3>=1.40",
 ]
 
 [project.optional-dependencies]
@@ -77,6 +78,7 @@ dev = [
     "faker>=25.0.0",
     "ruff>=0.4.0",
     "mypy>=1.10.0",
+    "moto[s3]>=5",
 ]
 
 [tool.pytest.ini_options]

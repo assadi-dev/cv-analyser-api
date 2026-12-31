@@ -1,84 +1,74 @@
-import shutil
+"""Checks an uploaded file and keeps it: the same for any kind of file."""
+
+import mimetypes
 import uuid
-from app.core.exceptions import FileTooLargeError
-from app.core.exceptions import UnsupportedFileTypeError
-from app.core.config import settings
-from fastapi import UploadFile
+from collections.abc import Collection
+from dataclasses import dataclass
 from pathlib import Path
 
+from fastapi import UploadFile
 
+from app.core.exceptions import FileTooLargeError, UnsupportedFileTypeError
+from app.services.storage import get_storage
+from app.services.storage.keys import user_key
+
+
+@dataclass(frozen=True)
+class UploadRules:
+    """What one kind of file accepts, and the folder it goes to."""
+
+    folder: str
+    extensions: Collection[str]
+    max_bytes: int
+
+
+@dataclass(frozen=True)
+class StoredFile:
+    name: str  # "<uuid>.pdf"
+    path: str  # inside the user's folder, what the database keeps: "<folder>/<uuid>.pdf"
+    key: str  # in the storage: "<user id>/<folder>/<uuid>.pdf"
+    extension: str
+    mime_type: str
+    size: int
+    content: bytes
 
 
 class UploadService:
-    def __init__(self):
-        pass
+    def __init__(self, rules: UploadRules) -> None:
+        self.rules = rules
 
-
-    def get_file_extension(self, file: UploadFile) -> str:
-        # Validate file extension
+    def check(self, file: UploadFile) -> str:
+        """The extension of a file that the rules accept."""
         extension = Path(file.filename or "").suffix.lower()
+        if extension not in self.rules.extensions:
+            allowed = ", ".join(sorted(self.rules.extensions))
+            raise UnsupportedFileTypeError(
+                detail=f"Invalid file extension: {extension}. Allowed: {allowed}"
+            )
+        if file.size > self.rules.max_bytes:
+            raise FileTooLargeError(
+                detail=f"File too large: {file.size}. Allowed: {self.rules.max_bytes}"
+            )
         return extension
 
-    def validate_file_extension(self, extension: str) -> None:
-        if extension not in settings.allowed_cv_extensions:
-            raise UnsupportedFileTypeError(
-                detail=f"Invalid file extension: {extension}. Allowed: {', '.join(settings.allowed_cv_extensions)}"
-            )
-
-    def validate_file_size(self, file: UploadFile) -> None:
-        if file.size > settings.max_cv_size_bytes:
-            raise FileTooLargeError(
-                detail=f"File too large: {file.size}. Allowed: {settings.max_cv_size_bytes}"
-            )
-
-    def create_upload_folder(self, user_id: str, folder: str) -> Path:
-        upload_path = Path(settings.upload_dir) / user_id/folder
-        upload_path.mkdir(parents=True, exist_ok=True)
-        return upload_path
-
-    async def remove_file(self, file_path: str) -> None:
-        file = Path(file_path)
-        if file.exists():
-            file.unlink()
-    
-    async def remove_folder_recursively(self, folder_path: str) -> None:
-        folder = Path(folder_path)
-        if folder.exists():
-            shutil.rmtree(folder)
-
-    def generate_file_name(self, file: UploadFile) -> dict[str, str]:
-        extension = self.get_file_extension(file)
-        id = uuid.uuid4().hex
-        return {
-            "id": id,
-            "name": file.filename,
-            "extension": extension,
-            "key": f"{id}{extension}",
-            
-        }
-
-    def generate_file_key(self, file: UploadFile) -> str:
-        extension = self.get_file_extension(file)
-        id = uuid.uuid4().hex
-        return f"{id}{extension}"
-
-    async def save_file(self, file: UploadFile, user_id: str, folder: str,key:str) -> str:
-        # Read and validate file size
+    async def store(self, file: UploadFile, user_id: str) -> StoredFile:
+        """Keeps the file under a name of our own: the one sent never reaches the storage."""
+        extension = self.check(file)
+        name = f"{uuid.uuid4().hex}{extension}"
+        path = f"{self.rules.folder}/{name}"
+        key = user_key(user_id, path)
         content = await file.read()
-        self.validate_file_size(file)
-
-        # Create upload folder if not exists
-        upload_path = self.create_upload_folder(user_id, folder)
-
-        # Save file to disk
-        save_path = upload_path / key
-        save_path.write_bytes(content)
-        return save_path
-
-        
-
-    def get_file_size(self, file: UploadFile) -> int:
-        return file.size
-
-    def get_file_mime_type(self, file: UploadFile) -> str:
-        return file.content_type
+        # The client may send no type: the name then says it.
+        mime_type = (
+            file.content_type or mimetypes.guess_type(name)[0] or "application/octet-stream"
+        )
+        await get_storage().save(key, content, mime_type)
+        return StoredFile(
+            name=name,
+            path=path,
+            key=key,
+            extension=extension,
+            mime_type=mime_type,
+            size=file.size,
+            content=content,
+        )
